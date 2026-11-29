@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-DATA
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -33,10 +33,9 @@ This document defines consistency and preservation requirements for account, Dri
 - **SRS-NFR-DATA-MIG-001:** Every schema change shall be represented by an ordered Alembic migration and shall preserve existing data or explicitly document the transformation/removal before deployment.
 - **SRS-NFR-DATA-MIG-002:** A deployment shall not be declared schema-current based only on repository migration head; the target database's current revision shall be checked.
 
-## 3. Current implementation notes
+## 3. Data behavior
 
-- Current models include direct Driver/vehicle/route trip references, foreign keys, uniqueness constraints, an opaque unique queue token, and hashed OTP fields.
-- Admin driver/vehicle creation is implemented as a backend workflow. Transaction behavior and failure recovery should be verified with integration tests.
-- `audit_logs.target_table` and `target_id` are polymorphic and therefore do not have a single target-row foreign key. Audit completeness is endpoint-specific.
-- GPS upload currently has no client-generated idempotency identifier or durable offline queue. These are integrity/reliability gaps for network interruptions.
-- Alembic source head is `5a8d2c4f7b91`; local and hosted database revisions are not established by this document.
+- Relational foreign keys and unique constraints protect account, profile, vehicle, route, trip, queue, notification, and OTP relationships. Driver/vehicle creation and other state changes use database transactions.
+- Audit records capture the actor, action, affected entity, outcome, and timestamp. Their polymorphic target fields preserve references by entity type and identifier.
+- GPS samples are associated with their originating trip and carry a stable client identifier for retry-safe synchronization. Password and email verification challenges store hashes, expiry, and delivery metadata.
+- Alembic revisions define schema changes in order and preserve or explicitly transform existing data during migration.

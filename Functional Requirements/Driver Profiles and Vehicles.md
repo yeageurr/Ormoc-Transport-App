@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-PROFILE  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -30,9 +30,10 @@ Driver identity and contact details, license information, associated vehicle, an
 - **SRS-ND-PROFILE-FR-005:** Vehicle data shall include plate, body number, color, vehicle type, registration expiry, condition, and current activity status as applicable.
 - **SRS-ND-PROFILE-FR-006:** The system shall validate phone numbers as strings containing exactly 11 numeric digits and validate email structure before submission.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** each Driver account has a linked profile. Driver profile response includes the associated vehicle plate. Admin driver creation supports a new vehicle or an eligible existing multicab; a new vehicle is created as a multicab in this workflow. Vehicle ownership and borrowing are represented separately.
-- **Present in source:** Drivers can update permitted personal/contact fields; email changes are OTP-verified. Admin endpoints support Driver license and vehicle regulatory edits. Driver profile currently displays the associated plate, not every vehicle attribute.
-- **Partial:** verify vehicle selection/ownership and field-level authorization using the deployed database, especially for borrowed vehicles. The current source review does not establish that every cross-account vehicle edit is propagated to every client immediately.
-- **Environment caveat:** uniqueness constraints and migration state must be checked on the target database.
+- Every Driver account has one linked profile. The profile view includes the Driver's associated vehicle and plate number.
+- Drivers can update permitted personal/contact details. A phone-number change requires password verification; an email change requires password verification followed by OTP verification of the new email before it is saved.
+- The Admin portal creates Driver accounts with either a new multicab or an eligible existing vehicle, and manages Driver license and vehicle regulatory fields. Drivers can update their permitted personal information and vehicle color/body number.
+- Vehicle ownership and borrowing use the same vehicle record: the canonical owner remains attached while a borrower is assigned. Vehicle changes are reflected wherever that vehicle is used.
+- Phone input is validated as exactly 11 numeric digits, and email input is validated before submission.

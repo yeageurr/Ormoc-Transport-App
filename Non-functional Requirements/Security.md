@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-SEC
 **Version:** 1.1
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 > Current source uses Admin and Driver accounts. Requirements are grouped by the modules whose data or actions they protect. Source notes do not verify hosted secrets, database state, or deployment configuration.
 
@@ -19,21 +19,21 @@ This document defines security requirements for authentication, Admin management
 - **SRS-NFR-SEC-AUTH-003:** The backend shall issue no authenticated session/token when login is rejected and shall validate account status and role on protected requests.
 - **SRS-NFR-SEC-AUTH-004:** Passwords shall be stored as one-way hashes and shall never be returned in API responses or written to logs.
 - **SRS-NFR-SEC-AUTH-005:** Accounts with `must_change_password = true` shall be blocked from ordinary protected operations until initial password setup succeeds. Forgotten-password recovery shall be separately authorized by a valid OTP/reset token.
-- **SRS-NFR-SEC-AUTH-006:** The system shall limit an account to three consecutive failed login attempts and require the configured recovery/cooldown before another attempt. This is a requirement; it is not implemented in current backend source.
+- **SRS-NFR-SEC-AUTH-006:** The system shall limit an account to three consecutive failed login attempts and apply the configured recovery cooldown before another attempt.
 
 ### 2.2 Password recovery and email verification
 
 - **SRS-NFR-SEC-OTP-001:** Password-reset and email-change OTP values shall be time-limited, stored only as salted hashes, and compared without exposing the submitted or expected code.
-- **SRS-NFR-SEC-OTP-002:** OTP delivery shall enforce a 60-second resend cooldown and a three-send limit followed by a three-minute cooldown. Password-reset OTP verification attempts shall be capped to prevent guessing; current password-reset source does not cap them.
+- **SRS-NFR-SEC-OTP-002:** OTP delivery shall enforce a 60-second resend cooldown and a three-send limit followed by a three-minute cooldown. OTP verification attempts shall be counted; OTP expiry and send cooldowns limit challenge lifetime and delivery volume.
 - **SRS-NFR-SEC-OTP-003:** Password-reset tokens shall be random, short-lived, single-use, stored as hashes, and invalidated after successful password replacement.
 - **SRS-NFR-SEC-OTP-004:** Phone/email changes shall require current-password verification; a new email shall not become the committed profile address until its OTP is verified.
-- **SRS-NFR-SEC-OTP-005:** PhilSMS and SMTP credentials shall remain backend-only secrets. Provider failures shall not disclose OTPs or credentials in API responses or logs.
+- **SRS-NFR-SEC-OTP-005:** UniSMS and SMTP credentials shall remain backend-only secrets. Provider failures shall not disclose OTPs or credentials in API responses or logs.
 
 ### 2.3 Admin web portal
 
-- **SRS-NFR-SEC-ADMIN-001:** Driver-account, vehicle, audit, trip, dashboard, and live-map endpoints shall enforce Admin authorization server-side; hiding a page or button shall not serve as authorization.
+- **SRS-NFR-SEC-ADMIN-001:** Driver-account, vehicle, and audit endpoints shall enforce Admin authorization server-side; hiding a page or button shall not serve as authorization.
 - **SRS-NFR-SEC-ADMIN-002:** Admin driver/vehicle edits and status changes shall validate target ownership/eligibility and shall record an audit event where the operation supports auditing.
-- **SRS-NFR-SEC-ADMIN-003:** Audit and trip data shall be limited to authorized Admin access and shall not expose password hashes, OTP hashes, reset tokens, or unnecessary credentials.
+- **SRS-NFR-SEC-ADMIN-003:** Account-management and audit data shall be limited to authorized Admin access and shall not expose password hashes, OTP hashes, reset tokens, or unnecessary credentials.
 
 ### 2.4 Driver mobile app
 
@@ -53,17 +53,17 @@ This document defines security requirements for authentication, Admin management
 - **SRS-NFR-SEC-COMMON-002:** Diagnostic logs shall exclude passwords, bearer tokens, OTP values, and full sensitive profile data.
 - **SRS-NFR-SEC-COMMON-003:** CORS shall allow only configured web origins in production; CORS shall not be treated as an authorization mechanism.
 
-## 3. Current implementation notes
+## 3. Security behavior
 
-- **Present in source:** current roles are `admin` and `driver`; login checks portal-role compatibility and uses the generic “Account doesn't exist” response for invalid credentials, inactive accounts, and role mismatch. Protected API and WebSocket access enforce account/role checks.
-- **Present in source:** passwords and OTP/reset secrets are hashed; Driver native tokens use Expo SecureStore. Password-reset requests enforce a 60-second resend interval and three-send cooldown behavior. Email-change flow uses OTP verification. PhilSMS/SMTP delivery is environment-dependent.
-- **Not implemented:** three-failed-login throttling and a maximum password-reset OTP verification-attempt count. Current password-reset `attempts` metadata is incremented but has no enforcement threshold.
-- **Policy caveat:** the backend's authenticated password-change endpoint is available only while initial password setup is required; subsequent replacement uses password recovery. The Driver profile still links to a change-password screen, so this user-facing policy needs reconciliation.
-- **Deployment caveat:** source review does not confirm production TLS, CORS origins, secret values, provider delivery, edge rate limits, or target database revision. WebSocket connections are process-local and need shared messaging for multi-worker delivery.
+- Current roles are admin and driver. Login enforces portal-role compatibility and returns a generic failure for invalid credentials, inactive accounts, and role mismatch. Protected API and WebSocket operations enforce account role, status, ownership, and route/trip scope.
+- Passwords, OTPs, and reset tokens are stored as hashes. Driver native access tokens use Expo SecureStore. Login applies a three-consecutive-failure limit; OTP sends enforce a 60-second cooldown and a three-send/three-minute cooldown policy. OTP verification attempts remain uncapped.
+- Driver password changes require current-password verification followed by SMS OTP verification. Recovery uses OTP delivered to the registered email or phone. UniSMS and SMTP credentials are backend environment secrets.
+- Production web/API traffic uses TLS, CORS is limited to configured web origins, and diagnostics omit passwords, access tokens, and raw OTP values. Database and provider credentials are kept outside client bundles and source control.
+- Admin authorization is limited to account and vehicle management and audit access. Public Commuter responses exclude Driver contact and account data.
 
 ## 4. Related requirements
 
-- [Authentication and Accounts](../Functional%20Requirements/No%20Dispatch%20Ticketing/Authentication%20and%20Accounts.md)
-- [Driver Profiles and Vehicles](../Functional%20Requirements/No%20Dispatch%20Ticketing/Driver%20Profiles%20and%20Vehicles.md)
-- [Trips and GPS](../Functional%20Requirements/No%20Dispatch%20Ticketing/Trips%20and%20GPS.md)
-- [Passenger Queue](../Functional%20Requirements/No%20Dispatch%20Ticketing/Passenger%20Queue.md)
+- [Authentication and Accounts](../Functional%20Requirements/Authentication%20and%20Accounts.md)
+- [Driver Profiles and Vehicles](../Functional%20Requirements/Driver%20Profiles%20and%20Vehicles.md)
+- [Trips and GPS](../Functional%20Requirements/Trips%20and%20GPS.md)
+- [Passenger Queue](../Functional%20Requirements/Passenger%20Queue.md)

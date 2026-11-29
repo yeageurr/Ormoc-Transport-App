@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-COMM  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -33,9 +33,10 @@ The Commuter app does not require a Driver or staff account. It has no reservati
 - **SRS-ND-COMM-FR-008:** Anonymous queue entries shall not contain commuter account or personal identity data; each app queue session currently represents one passenger.
 - **SRS-ND-COMM-FR-009:** The live map shall display a route-matched driver delay notice when the driver broadcasts a pause reason, and cease displaying it after the notice is resumed or otherwise no longer active/recent.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** entrance/introduction, public active routes, live vehicle map/details, device GPS with human-readable location, terminal geofence route prompt, “No thanks,” anonymous passenger queue join/success flow, and an in-map approaching-vehicle cue.
-- **Present in source:** the map polls live vehicles and delay notices; route-matched broadcast notices appear to commuters. Queue heartbeats run while the app is foregrounded, and leaving the geofence deactivates the session when the device reports it.
-- **Partial:** public vehicle updates and delay notices are polling-based, not OS push notifications. Queue presence requires location permission and network access; background suspension and connectivity loss can delay updates. Each anonymous queue session represents one app session, not verified human headcount.
-- **Not implemented:** commuter login, payment, reservations/QR tickets, background/offline queue synchronization, and trained ETA prediction.
+- The Commuter app provides the entrance flow, public active-route discovery, live vehicle map and details, device location with human-readable place labels, and a route prompt when the device enters the terminal geofence.
+- A commuter may select a route, join its anonymous passenger-presence queue, view confirmation, or dismiss the prompt. Foreground heartbeats refresh presence; leaving the terminal geofence deactivates the queue session and stale sessions are excluded from the count.
+- The map displays route-matched vehicle delay notices while active and removes them when the notice is resumed or no longer current. Live vehicles and notices refresh from the public API.
+- Nearby-vehicle cues use fresh vehicle positions and the commuter's current device location. Each anonymous app session represents one queue entry; it is not a verified count of people traveling together.
+- The Commuter app does not use account login, payment, reservations, dispatch tickets, or QR tickets. ETA information is supplied for active trips by the ETA prediction service.

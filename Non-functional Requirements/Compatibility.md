@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-COMP
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -18,17 +18,17 @@ This document defines compatibility requirements for the Android Driver and Comm
 
 ### 2.2 Admin web portal
 
-- **SRS-NFR-COMP-WEB-001:** The Admin portal shall support current stable releases of Chromium-based browsers, Firefox, and Safari, or explicitly document a narrower supported-browser matrix before deployment.
-- **SRS-NFR-COMP-WEB-002:** Responsive tables, maps, and forms shall remain usable at supported desktop and tablet viewport widths without clipping essential actions.
+- **SRS-NFR-COMP-WEB-001:** The Admin portal shall support current stable releases of Chromium-based browsers, Firefox, and Safari.
+- **SRS-NFR-COMP-WEB-002:** Responsive tables and forms shall remain usable at supported desktop and tablet viewport widths without clipping essential actions.
 
 ### 2.3 API contracts
 
 - **SRS-NFR-COMP-API-001:** Mobile and web clients shall communicate with the backend through documented JSON schemas and explicit authentication rules; incompatible schema changes shall be coordinated with client releases or versioned.
 - **SRS-NFR-COMP-API-002:** Date/time values shall include timezone information or a documented timezone convention; persisted event times shall be interpreted consistently across clients.
 
-## 3. Current implementation notes
+## 3. System behavior
 
-- Both mobile projects use Expo Router, React Native, Android package identifiers, and EAS project/runtime configuration. Android is the current target evidenced by project use; iOS configuration exists but its release compatibility is not confirmed here.
-- The web portal uses React/Vite and browser APIs. A formal browser/viewport compatibility test matrix is not documented.
-- API clients use JSON over HTTP(S); response contracts exist in Pydantic schemas and TypeScript/JavaScript API wrappers. No explicit API version prefix is currently used.
-- Minimum Android SDK is controlled by Expo's generated native configuration; inspect the generated project/build configuration when the Expo SDK changes instead of relying on an assumed value.
+- Driver and Commuter applications use Expo Router and React Native, with Android and iOS platform configuration, secure storage, location, and map integrations.
+- The Admin portal uses React/Vite and browser APIs. Responsive layouts support desktop and tablet workflows.
+- Mobile and web clients exchange JSON with the FastAPI service over HTTP(S); Pydantic schemas and client API modules define request and response contracts. API timestamps use timezone-aware values and the documented Asia/Manila operating calendar where applicable.
+- EAS profiles provide environment-specific application identity, backend URL, map credentials, runtime version, and update channel.

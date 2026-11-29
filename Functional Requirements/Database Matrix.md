@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-DATA-MATRIX  
 **Version:** 1.0  
-**Review date:** 2026-11-25
+**Review date:** 2026-11-29
 **Source of truth:** SQLAlchemy models in `backend/app/models`.
 
-> This matrix documents model columns in the current source, not an introspected local or hosted database. Types are shown in PostgreSQL-oriented form. `PK` means primary key, `FK` foreign key, `UQ` unique, and `IDX` indexed. Enum columns use PostgreSQL named enum types; labels below use the Python enum names unless noted. Defaults describe model/database defaults where declared. Confirm actual deployed columns and constraints against that database's Alembic revision.
+> This matrix documents the current PostgreSQL model columns and migration-defined schema. Types are shown in PostgreSQL-oriented form. `PK` means primary key, `FK` foreign key, `UQ` unique, and `IDX` indexed. Enum columns use PostgreSQL named enum types; labels below use the Python enum names unless noted. Defaults describe model/database defaults where declared. Migrations define schema evolution for PostgreSQL databases.
 
 ## `accounts`
 
@@ -239,7 +239,7 @@ Email or SMS password-recovery challenge, including hashed OTP and hashed one-ti
 | `code_salt` | VARCHAR(32) | Not null | Salt for the OTP hash. |
 | `code_hash` | VARCHAR(64) | Not null | Hashed OTP; the raw recovery code is not stored. |
 | `expires_at` | TIMESTAMP WITH TIME ZONE | Not null | OTP expiry time. |
-| `attempts` | Integer | Not null; model default `0` | Counts submitted OTP attempts; current password-reset flow does not enforce a maximum. |
+| `attempts` | Integer | Not null; model default `0` | Counts submitted OTP attempts; records submitted verification attempts. |
 | `send_count` | Integer | Not null; default `0` | Tracks sends for cooldown/three-send policy. |
 | `last_sent_at` | TIMESTAMP WITH TIME ZONE | Not null; server default current time | Enforces minimum delay between code sends. |
 | `cooldown_until` | TIMESTAMP WITH TIME ZONE | Nullable | Extended cooldown expiry after the configured send threshold. |
@@ -247,6 +247,24 @@ Email or SMS password-recovery challenge, including hashed OTP and hashed one-ti
 | `reset_token_expires_at` | TIMESTAMP WITH TIME ZONE | Nullable | Expiry for the post-verification password-reset token. |
 
 The model declares `ck_password_reset_otp_single_destination`, requiring exactly one of `target_email` or `target_phone` to be non-null.
+
+## `password_change_otps`
+
+Hashed SMS OTP challenges used to authorize an authenticated Driver password change.
+
+| Field | Main data type | Null / key / default | Purpose |
+|---|---|---|---|
+| `change_id` | Integer | Not null; PK; autoincrement | Identifies a password-change challenge. |
+| `account_id` | Integer | Not null; FK → `accounts.account_id` with ON DELETE CASCADE; UQ | Associates one current challenge with an account. |
+| `code_salt` | VARCHAR(32) | Not null | Salt used when hashing the OTP. |
+| `code_hash` | VARCHAR(64) | Not null | OTP hash; the plaintext code is not stored. |
+| `expires_at` | TIMESTAMP WITH TIME ZONE | Not null | Challenge expiry. |
+| `attempts` | Integer | Not null; default 0 | Count of submitted verification attempts. |
+| `send_count` | Integer | Not null; default 0 | Tracks OTP delivery requests for cooldown enforcement. |
+| `last_sent_at` | TIMESTAMP WITH TIME ZONE | Not null; server default current time | Last OTP delivery request time. |
+| `cooldown_until` | TIMESTAMP WITH TIME ZONE | Nullable | Extended cooldown expiry. |
+| `verification_token_hash` | VARCHAR(64) | Nullable | Hash of the token issued after successful OTP verification. |
+| `verification_token_expires_at` | TIMESTAMP WITH TIME ZONE | Nullable | Expiry of the password-change authorization token. |
 
 ## `geofence_events`
 
@@ -264,8 +282,8 @@ Vehicle enter/exit events for a terminal geofence; used to support terminal-read
 
 - Direction values in `trips.status` are `OUTGOING` and `RETURNING`; the `COMPLETED` value was removed. `trips.is_complete` records lifecycle completion.
 - Driver/vehicle/route identity is required directly on every current trip; dispatch and ticket foreign keys are not part of the current model.
-- Coordinates use six decimal places in stored `NUMERIC(9,6)` fields. Device location accuracy and heading are not currently persisted in these models.
-- GPS capture is foreground-oriented in the mobile app. The models do not provide a durable offline upload queue, client sample idempotency key, or background synchronization state.
+- Coordinates use six decimal places in stored `NUMERIC(9,6)` fields. `gps_logs.accuracy_meters` stores device-reported horizontal accuracy when available.
+- GPS delivery uses a durable mobile upload queue and stable sample identifiers for retry synchronization; this client-side queue is not a relational database table.
 - Vehicle `owner_id` is required and `borrower_id` is optional. The API defines operational assignment behavior; a database FK alone does not prove the assigned Driver is permitted to use the vehicle.
 - `alembic_version`, if present, is migration infrastructure, not an application model. Historical dispatch/incident migrations remain in the repository but those entities are not in the current ORM model registry.
 

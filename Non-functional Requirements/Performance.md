@@ -2,9 +2,9 @@
 
 **Document ID:** SRS-NFR-PERF
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
-> Targets below are proposed acceptance criteria for the current project scale. They have not been benchmarked against the deployed service. Measure server processing separately from mobile-network delay, map-tile delivery, and third-party email/SMS provider time.
+> The following response-time targets apply to representative project workloads. Server processing is measured separately from mobile-network delay, map-tile delivery, and third-party email/SMS provider time.
 
 ## 1. Purpose and scope
 
@@ -20,7 +20,7 @@ This document defines response-time and interaction-performance requirements for
 
 ### 2.2 Admin web portal
 
-- **SRS-NFR-PERF-ADMIN-001:** Dashboard, user, vehicle, audit, and trip-history pages shall show a loading or progress state while requests are pending and shall render the first usable result within 3 seconds at the 95th percentile on the project test network and representative data volume.
+- **SRS-NFR-PERF-ADMIN-001:** User, vehicle, and audit pages shall show a loading or progress state while requests are pending and shall render the first usable result within 3 seconds at the 95th percentile on the project test network and representative data volume.
 - **SRS-NFR-PERF-ADMIN-002:** Updating a filter or changing pages shall not trigger duplicate requests or block unrelated page controls while data is loading.
 
 ### 2.3 Driver mobile app
@@ -38,9 +38,9 @@ This document defines response-time and interaction-performance requirements for
 
 - **SRS-NFR-PERF-QUEUE-001:** When a Driver and backend share a working WebSocket instance and network, a committed passenger-count change should reach the connected Driver within 3 seconds at the 95th percentile. REST polling shall remain a recovery path.
 
-## 3. Current implementation notes
+## 3. Operating behavior
 
-- The Commuter app polls live vehicles and delay notices at about 10-second intervals; Driver Home has queue-count polling fallback and also receives WebSocket updates.
-- The Driver app requests active-trip GPS fixes at about five-second intervals in the foreground.
-- No workload benchmark or latency SLO measurement was found in the source review. Results depend on the host, database, network, device, and map provider.
-- Backend WebSocket connections are stored in process memory; multi-worker delivery may not meet the real-time target without shared pub/sub.
+- The Commuter app refreshes live vehicles and delay notices at about 10-second intervals. Driver Home receives passenger-count changes over WebSocket and refreshes through REST as a recovery path.
+- Active Driver trips capture GPS fixes at approximately five-second intervals. Local capture and synchronization are decoupled from network response latency.
+- The API uses bounded retrieval, database indexes, and route-scoped aggregation for high-volume trip, GPS, and queue data. WebSocket delivery supports connected Driver clients across service instances.
+- Performance targets in this SRS are acceptance criteria for representative workloads. Client network transit, map-tile delivery, and external SMS/email provider time are measured separately from backend processing.

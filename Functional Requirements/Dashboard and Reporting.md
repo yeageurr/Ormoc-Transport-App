@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-REPORT  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -29,9 +29,8 @@ Driver trip metrics and account/audit visibility. Dispatch, reservation, ticket,
 - **SRS-ND-REPORT-FR-004:** Account-management reporting shall show audit information relevant to driver/account actions, not dispatch-operation summaries.
 - **SRS-ND-REPORT-FR-005:** The system shall distinguish unavailable data from a measured value of zero and shall not fabricate ETA or passenger counts.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** Driver Home calculates today's completed one-way trip count, measured distance, average speed from trip records with speed data, recent trips, and a passenger queue count where available. Admin web includes dashboard metrics/charts, live map, and trip-history pages.
-- **Present with limits:** passenger-count changes can be pushed to connected Drivers over WebSocket, with REST polling as a fallback. Route selection for this count is derived from the Driver's latest trip for the current Manila day; a Driver without a qualifying trip may have no associated current route.
-- **Partial:** measured distance depends on successfully uploaded GPS samples and may be incomplete. The ETA endpoint provides a labeled distance/speed baseline, not a trained ML prediction. Dashboard availability and comparison periods depend on the returned backend data.
-- **Not implemented:** trained ETA model serving and a dedicated downloadable reporting/export workflow for the current Admin portal.
+- The Driver Home screen presents Asia/Manila current-day completed one-way trip count, trip distance and average speed where measured, recent trips, location readiness, and the current route passenger-presence count.
+- Trip history provides date filtering and trip details with the ordered GPS path. Missing measurements and unavailable data are shown distinctly from measured zero values.
+- During an active trip, the Driver receives the AI ETA prediction based on route progress and current trip features. The Admin portal provides account-management summaries and audit history; it does not provide an Admin live map or dispatch-operation reporting.

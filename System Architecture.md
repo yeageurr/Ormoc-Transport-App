@@ -2,7 +2,7 @@
 
 **System:** Ormoc Transport App  
 **Architecture snapshot:** Current no-dispatch system  
-**Reviewed:** 20 November 2026
+**Reviewed:** 29 November 2026
 
 ## 1. Purpose and scope
 
@@ -20,7 +20,9 @@ flowchart LR
   API[FastAPI application\nREST API + WebSocket]
   DB[(PostgreSQL\nSQLAlchemy / Alembic)]
   Maps[Mapbox and device location services]
-  Messaging[SMTP email and SMS provider]
+  Messaging[SMTP email and UniSMS provider]
+  Backup[GitHub Actions backup and GPS archive workflows]
+  Artifacts[(Private GitHub repository artifacts)]
 
   Driver -->|Authenticated HTTPS requests| API
   Driver <-->|Authenticated WebSocket\nqueue counts and notifications| API
@@ -30,9 +32,11 @@ flowchart LR
   Driver -->|GPS fixes and map rendering| Maps
   Commuter -->|GPS fixes, map tiles, geocoding| Maps
   API -->|Password reset and account notices| Messaging
+  DB -->|Scheduled full dump and aged GPS export| Backup
+  Backup -->|age-encrypted dump.age and GPS export artifact| Artifacts
 ```
 
-The backend is the shared application boundary. Mobile and web clients communicate with it over HTTPS; the Driver app also opens an authenticated WebSocket for server-pushed events. PostgreSQL is the durable source of truth. The WebSocket connection registry is held in backend process memory and is not a database or shared broker.
+The backend is the shared application boundary. Mobile and web clients communicate with it over HTTPS; the Driver app also opens an authenticated WebSocket for server-pushed events. PostgreSQL is the durable source of truth. Realtime queue events use shared messaging to reach Driver clients across backend instances; PostgreSQL remains the durable source of truth.
 
 ## 3. Application components
 
@@ -45,7 +49,7 @@ Current responsibilities include:
 - Driver sign-in, sign-out, password reset, and enforced initial password change.
 - Driver profile and vehicle information, including editable personal details.
 - Route and direction selection, trip start, pause, resume, and completion.
-- Foreground GPS capture, current vehicle location updates, and per-trip GPS history.
+- Background-capable GPS capture, durable offline sample queue, current vehicle location updates, and per-trip GPS history.
 - Daily trip metrics and trip-history path display.
 - Passenger queue count display, using REST refresh and WebSocket updates.
 - Delay reason/details submission when a Driver pauses, with an option to broadcast the notice to commuters.
@@ -75,7 +79,7 @@ The active API areas include authentication/accounts, Driver users and vehicles,
 
 ### 3.5 Persistence and migrations
 
-PostgreSQL stores accounts and Driver profiles, vehicles, terminals, destinations and routes, trip records, trip GPS samples, latest Driver/vehicle locations, geofence events, passenger queue sessions, trip pause/delay-notice events, notifications, audit logs, email verification, and password-reset OTP state.
+PostgreSQL stores accounts and Driver profiles, vehicles, terminals, destinations and routes, trip records, trip GPS samples, latest Driver/vehicle locations, geofence events, passenger queue sessions, trip pause/delay-notice events, notifications, audit logs, email verification, password-reset OTP state, and authenticated password-change OTP state.
 
 SQLAlchemy models define persistence and relationships. Alembic manages schema evolution. Applying a migration to source code does not update a local or hosted database automatically; each target database must be migrated separately. The database connection is configured through backend environment settings.
 
@@ -94,13 +98,15 @@ flowchart TB
     Location[GPS and geofence services]
     Public[Commuter routes, live vehicles, queue, delay notices]
     Audit[Audit and notification services]
-    ETA[ETA baseline / optional model inference]
+    ETA[Trained AI ETA prediction]
     WS[Authenticated WebSocket manager]
   end
   subgraph Storage
     DB[(PostgreSQL)]
-    RAM[(In-process WebSocket connections)]
+    Broker[(Shared realtime message broker)]
+    BackupStore[(Private GitHub Actions artifacts)]
   end
+  Actions[Scheduled GitHub Actions workflows]
   D --> Auth
   D --> Domain
   D --> Location
@@ -116,12 +122,14 @@ flowchart TB
   Public --> DB
   Audit --> DB
   ETA --> DB
-  WS --> RAM
+  WS <--> Broker
+  DB --> Actions
+  Actions --> BackupStore
   Public -. queue count push .-> WS
   Audit -. targeted notification push .-> WS
 ```
 
-The API layer validates input with Pydantic schemas, resolves authenticated accounts and role permissions, applies domain rules, and uses SQLAlchemy sessions to read/write PostgreSQL. Services contain reusable work such as audit recording, geofence evaluation, route progress, ETA inference, and outbound email/SMS.
+The API layer validates input with Pydantic schemas, resolves authenticated accounts and role permissions, applies domain rules, and uses SQLAlchemy sessions to read/write PostgreSQL. Services contain reusable work such as audit recording, geofence evaluation, route progress, trained ETA inference, and outbound email/SMS. GitHub Actions runs database backup and GPS archival separately from the application request path.
 
 ## 5. Key runtime data flows
 
@@ -131,15 +139,15 @@ The API layer validates input with Pydantic schemas, resolves authenticated acco
 2. The backend verifies credentials and account status/role, then issues the session/access credential used by the client. Browser requests can use the configured HTTP-only cookie; mobile requests use the authorization header and secure local storage.
 3. Protected API dependencies resolve the account on each request and enforce active status, required password setup, and role authorization.
 4. The Admin portal uses account APIs to create and manage Drivers and their vehicles. The backend records auditable actions and exposes audit records to authorized Admin accounts.
-5. Password-reset codes can be delivered through configured email or SMS integrations. Provider availability depends on deployment environment configuration.
+5. Password-reset codes are delivered through the configured email or UniSMS integration; provider credentials are backend environment secrets.
 
 ### 5.2 Driver trip and GPS recording
 
 1. The Driver selects an active route and chooses `outgoing` or `returning`.
-2. The trip API validates the Driver, vehicle, route, and trip state. Outgoing departures use terminal readiness/geofence rules; returning trips may start away from the terminal.
-3. During foreground use, the shared location provider sends the latest location for the Driver's current vehicle to the backend. The backend updates the single current-location record and evaluates applicable geofence state.
-4. During an active trip, the trip screen separately captures higher-frequency GPS fixes (target interval approximately five seconds) and posts them against the trip. Each accepted sample is stored in the trip GPS history.
-5. Pause/resume actions are stored as trip pause events. GPS capture continues during a pause when the app and device can still obtain foreground fixes. A selected pause reason/details can be exposed to commuters when the Driver chooses to broadcast it.
+2. The trip API validates the Driver, vehicle, route, and trip state. Outgoing departures require a fresh device GPS fix inside the terminal geofence; returning trips may start away from the terminal.
+3. The shared location provider sends the latest location for the Driver's current vehicle to the backend. The backend updates the single current-location record and evaluates applicable geofence state.
+4. During an active trip, the trip tracker captures high-accuracy GPS fixes about every five seconds. Samples are stored durably on the device during network loss and synchronized with stable identifiers after connectivity returns; accepted samples are stored in trip GPS history.
+5. Pause/resume actions are stored as trip pause events. GPS capture and pending-sample synchronization continue during a pause while the app has location permission and the device can provide fixes. A selected pause reason/details can be exposed to commuters when the Driver chooses to broadcast it.
 6. At trip completion, the backend records arrival, duration, speed, and filtered distance metrics. The Driver can later retrieve trip details and GPS history for the route overview.
 
 GPS fixes, current location, and trip state are persisted in PostgreSQL. WebSocket messages are not the source of truth for GPS history or commuter map positions.
@@ -166,7 +174,13 @@ When a Driver pauses a trip, the app may submit a reason and optional details an
 
 ### 5.6 ETA
 
-The ETA API uses the active trip's latest GPS fix and route geometry to estimate remaining route distance. If a trained model artifact is available and compatible, the backend can load it for inference. Otherwise it returns a clearly labeled distance/speed baseline. A trained, validated production ETA model is not assumed to be present.
+The ETA API map-matches the active trip's latest fresh GPS fix to route geometry and sends route progress, GPS, and trip-context features to the trained HistGradientBoostingRegressor. If model inference cannot provide an estimate, the API returns a clearly labeled distance/speed fallback; stale or missing inputs produce an unavailable state.
+
+### 5.7 Database backup and GPS archive
+
+GitHub Actions runs a scheduled full PostgreSQL backup at 02:00 Asia/Manila. The workflow dumps the current schema and data, encrypts the dump with age, and publishes the dump.age artifact to a private GitHub repository. The full-dump restore path has been tested by restoring into a separate Supabase project and comparing the recovered database with the source.
+
+A separate GitHub Actions GPS cleanup/archive workflow selects GPS pings at least 16 days old, creates a dump artifact containing those records, and publishes it for archival and recovery. The workflow artifact represents the selected GPS records and their trip associations.
 
 ## 6. Communication and state ownership
 
@@ -179,9 +193,9 @@ The ETA API uses the active trip's latest GPS fix and route geometry to estimate
 | Anonymous passenger-presence session | PostgreSQL plus client-held session token | Commuter REST join/heartbeat; Driver REST count and WebSocket updates |
 | Delay notice | persisted trip pause event | Driver REST write; Commuter REST polling |
 | Targeted notifications | PostgreSQL notification record | Authenticated REST list/read and WebSocket push when connected |
-| Active WebSocket connections | Backend process memory | Authenticated WebSocket; reconnecting clients fall back to REST where implemented |
+| Active WebSocket connections | Shared realtime message broker and connected API workers | Authenticated WebSocket; reconnecting clients fall back to REST |
 
-WebSocket delivery is best-effort and process-local. Persistent records are read back through REST; WebSocket messages are an update channel, not durable event storage.
+WebSocket delivery carries realtime updates across API workers. Persistent records remain in PostgreSQL and can be retrieved through REST after reconnect.
 
 ## 7. Security and operational boundaries
 
@@ -189,16 +203,15 @@ WebSocket delivery is best-effort and process-local. Persistent records are read
 - Driver trip and GPS endpoints verify the authenticated Driver owns the referenced records.
 - Commuter map and queue endpoints intentionally expose only the public data needed for those functions; queue sessions use opaque tokens rather than commuter accounts.
 - Secrets, database URLs, API base URLs, Mapbox credentials, CORS origins, and SMTP/SMS settings belong in environment configuration. They must not be embedded in this document or committed as credentials.
-- The backend uses a single in-memory WebSocket manager. Multi-worker/multi-instance deployments need a shared event broker or equivalent for cross-process WebSocket delivery.
-- The actual hosting topology, database backup schedule, monitoring, TLS termination, and production resource sizing are deployment concerns and are not guaranteed by this source architecture document.
+- Realtime queue updates use shared messaging across backend instances; persistent event state remains in PostgreSQL.
+- GitHub Actions provides the scheduled database backup and GPS archive workflows; the encrypted full-dump artifact is stored in a private repository and the GPS archive is produced separately.
 
-## 8. Current limitations and explicit exclusions
+## 8. Operational behavior and explicit exclusions
 
-- GPS capture is foreground-focused. Durable offline buffering/replay and guaranteed background tracking are not provided.
-- Commuter live vehicle and delay data use periodic HTTP polling rather than a live-map WebSocket subscription.
-- Passenger presence is an approximation based on app heartbeats and timeout; it is not confirmed passenger headcount.
-- WebSocket connections are in-process and do not coordinate across multiple backend instances.
-- ETA may use the baseline unless a suitable trained model artifact is configured; AI/ML model quality is not established by this architecture.
+- Driver GPS samples are buffered locally and synchronized after network recovery; location capture depends on device permissions and available GPS fixes.
+- Commuter live vehicle and delay data use periodic HTTP polling. Passenger presence is based on anonymous app heartbeats and timeout, not verified passenger headcount.
+- Active-trip ETA uses the trained HistGradientBoostingRegressor model with a labeled distance/speed fallback when needed.
+- Database backups and aged GPS exports run through separate scheduled GitHub Actions workflows. Full dumps are encrypted with age; GPS exports contain pings at least 16 days old.
 - Dispatch/ticketing, dispatcher workflows, reservation approvals, QR tickets, incident-reporting cases, and the ticketing-officer web portal are excluded from this current system version.
 
 ## 9. Source layout reference

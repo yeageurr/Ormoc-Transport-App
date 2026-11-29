@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-QUEUE  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -31,9 +31,8 @@ This is an anonymous passenger-presence count, not a numbered Driver reservation
 - **SRS-ND-QUEUE-FR-006:** The queue count shall be presented as unavailable when the request fails, rather than falsely presenting an unavailable result as zero.
 - **SRS-ND-QUEUE-FR-007:** The count shall represent app sessions/passengers, not an inferred number of people travelling together.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** anonymous queue model and public join/current/heartbeat APIs validate the terminal geofence. The Commuter stores an opaque session token and sends foreground heartbeats about every 30 seconds. Sessions older than two minutes are excluded from the authoritative count.
-- **Present in source:** committed count changes are broadcast to connected Driver accounts over an authenticated WebSocket; Driver Home also polls REST about every 15 seconds as a fallback. The backend associates a Driver with a route using that Driver's latest trip for the current Manila day, not a dispatch log.
-- **Partial:** there is no immediate event at the exact two-minute expiry; polling or a later count-changing operation refreshes the value. WebSocket connections are held in process, so multiple backend workers/instances need shared pub/sub for cross-worker delivery. A session represents an app presence, not a verified passenger headcount.
-- **Operational limit:** foreground app execution, GPS permission, and network access affect timely join/leave updates. Apply the current Alembic chain to the target database.
+- Anonymous queue APIs issue an opaque session token and validate the terminal geofence for route-specific queue join and heartbeat operations. Foreground commuter heartbeats refresh presence about every 30 seconds; entries older than two minutes are excluded from the authoritative count.
+- Leaving the geofence deactivates the queue entry. Count changes are published to connected Driver accounts over an authenticated WebSocket and Driver Home refreshes the count over REST as a recovery path.
+- The backend associates the Driver's displayed count with the route of the Driver's current operating trip. The value represents active app sessions, not verified passenger headcount.

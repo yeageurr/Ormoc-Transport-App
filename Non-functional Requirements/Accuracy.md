@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-ACC
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -20,7 +20,7 @@ This document defines accuracy and truthful-state requirements for GPS, routes/g
 
 - **SRS-NFR-ACC-TRIP-001:** A trip's route and direction shall come from the selected/validated route-trip record; labels shall not infer route identity from unrelated historical records.
 - **SRS-NFR-ACC-TRIP-002:** Trip distance and speed shall be derived from accepted GPS measurements and shall be marked unavailable or incomplete when the source samples are insufficient.
-- **SRS-NFR-ACC-ETA-001:** The current distance/speed ETA baseline shall be labeled as an estimate and shall not be described as AI/ML prediction unless a trained model is deployed and validated against held-out data.
+- **SRS-NFR-ACC-ETA-001:** ETA shall use the trained HistGradientBoostingRegressor model when fresh route-matched GPS inputs are available; fallback estimates shall be identified separately.
 - **SRS-NFR-ACC-GEOFENCE-001:** Geofence outcomes shall be computed from the configured terminal boundary and fresh device coordinates; the user-facing readiness state shall reflect the backend's authoritative status.
 
 ### 2.3 Commuter queue and delay notices
@@ -30,13 +30,12 @@ This document defines accuracy and truthful-state requirements for GPS, routes/g
 
 ### 2.4 Dashboard and audit
 
-- **SRS-NFR-ACC-DASH-001:** Dashboard metrics and trend comparisons shall be calculated from their documented source fields and time windows; zero, missing, and unavailable values shall remain distinguishable.
+- **SRS-NFR-ACC-DASH-001:** Driver dashboard metrics shall be calculated from documented source fields and time windows; zero, missing, and unavailable values shall remain distinguishable.
 - **SRS-NFR-ACC-AUDIT-001:** Audit descriptions shall reflect persisted action outcome and target data; a display label shall not imply that a failed operation succeeded.
 
-## 3. Current implementation notes
+## 3. System behavior
 
-- Coordinates are stored to six decimal places in model fields, but decimal precision is not equivalent to GPS accuracy. GPS samples may be incomplete because failed mobile uploads are currently not durably queued.
-- Backend trip-distance logic filters small stationary drift and implausible jumps. Its output remains dependent on the quality and coverage of accepted GPS samples.
-- The Driver ETA is a distance/speed baseline, not a trained ML prediction. There is no validated accuracy score for production use in this source review.
-- Passenger queue count measures anonymous app sessions and expires stale heartbeats after the configured period; it does not establish actual passenger headcount.
-- Route geometry, terminal bounds, device coordinates, external map data, and deployed database contents must be validated in each environment.
+- GPS coordinates retain device-provided precision and capture time; horizontal accuracy is stored with GPS samples when the operating system provides it. Decimal storage precision is distinct from measurement accuracy.
+- Trip-distance processing filters stationary drift and implausible jumps. The ETA service map-matches fresh fixes to route geometry and uses a trained HistGradientBoostingRegressor, with a labeled distance/speed fallback when model inference is unavailable.
+- Passenger counts represent active anonymous app sessions and exclude stale heartbeats; they do not claim verified human headcount. Geofence decisions use fresh device coordinates and configured terminal bounds.
+- Live vehicle and delay-notice displays use their persisted route, direction, timestamps, and active state so clients present the correct destination and notice lifecycle.

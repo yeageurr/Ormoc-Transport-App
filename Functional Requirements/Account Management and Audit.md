@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-ADMIN  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -30,11 +30,11 @@ The management portal is limited to driver accounts, associated vehicles, accoun
 - **SRS-ND-ADMIN-FR-005:** The portal shall not present dispatch operations, dispatcher assignments, dispatch-ticket management, or dispatch-record history as available workflows.
 - **SRS-ND-ADMIN-FR-006:** Account and vehicle actions shall be authorized by the backend and recorded in the audit log where the corresponding audit operation exists.
 - **SRS-ND-ADMIN-FR-007:** When creating a Driver and a new vehicle through the driver-creation workflow, the vehicle type shall be fixed to Multicab. Existing selectable vehicles shall be limited to eligible multicabs.
-- **SRS-ND-ADMIN-FR-008:** The Admin portal shall provide dashboard, live-vehicle map, trip-history, vehicle-management, driver-account, and audit-log pages exposed by the current application.
+- **SRS-ND-ADMIN-FR-008:** The Admin portal shall provide Driver account and vehicle management and audit-history pages.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** Admin web pages include driver account management, vehicles, audit logs, dashboard, live map, and trip logs. Backend endpoints create Drivers with a new vehicle or an eligible existing multicab, list and update driver records, suspend/reactivate accounts, and expose audit records. Vehicle type is fixed to Multicab in the driver-creation form.
-- **Present with limits:** driver regulatory edits are managed through Admin APIs; Drivers maintain permitted personal details through their profile. Audit logging is implemented on supported operations, but coverage is endpoint-specific and should not be interpreted as a complete event ledger.
-- **Removed from current source:** dispatcher assignment, dispatch-ticket operations, reservations, and incident reporting. The old ticketing portal is not the current management portal.
-- **Environment caveat:** source behavior does not prove that production is running this revision or that its database has applied all migrations. Verify deployed API and database state separately.
+- The Admin portal supports Driver account and vehicle creation, permitted account and regulatory-data updates, account suspension/reactivation, and audit-history review.
+- Driver creation supports a new multicab or selection of an eligible existing vehicle, preserving canonical ownership and borrower assignment.
+- Admin actions and supported Driver/account operations are recorded in the audit history with actor, action, affected entity, outcome, and timestamp.
+- Dispatch assignment, ticketing, reservations, and incident reports are outside the current product scope.

@@ -2,10 +2,10 @@
 
 **Document ID:** SRS-ND-AUD  
 **Version:** 1.0  
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 
-> **Current source baseline (reviewed 2026-10-31):** This folder describes the current no-dispatch application source on `main`. Status notes refer to repository code and UI; they do not establish that local or hosted databases, secrets, or deployments are current.
+> This SRS specifies the current no-dispatch system. Dispatch-ticketing and reservation workflows are documented separately as historical design material.
 
 ## 1. Introduction
 
@@ -28,9 +28,8 @@ Account, vehicle, and trip activity that remains within the no-dispatch-ticketin
 - **SRS-ND-AUD-FR-003:** Audit history shall remain distinct from trip history; a trip record shall describe a transport operation, while an audit record shall describe a system/account action.
 - **SRS-ND-AUD-FR-004:** The management portal shall restrict audit-log access to authorized accounts.
 
-## 4. Implementation status (source review: 2026-10-31)
+## 4. System behavior
 
-- **Present in source:** audit records are stored separately from trips and GPS history. Admin audit pages query the backend; trip history and ordered GPS samples have separate Driver and Admin views.
-- **Partial:** account, vehicle, authentication, and trip operations emit audit records where implemented. The API/page do not establish that every read or mutation is logged, nor that records are exported or retained under a finalized retention policy.
-- **Removed from current source:** dispatch departure logs, ticket/reservation history, dispatcher assignment records, and incident reports.
-- **Environment caveat:** verify the target database migration and deployed audit configuration before relying on production completeness.
+- Audit events are stored separately from trip records and GPS samples. Admin audit pages retrieve and display account, vehicle, authentication, and supported operational events.
+- Audit entries identify the actor when known, action, affected entity, outcome, timestamp, and contextual details. Trip history remains the record of transportation activity; the audit trail records system and account actions.
+- Dispatch departure logs, ticket/reservation history, dispatcher assignment records, and incident reports are outside the current product scope.

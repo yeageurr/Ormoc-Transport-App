@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-REL
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -34,9 +34,17 @@ This document defines continuity and recoverability requirements for backend sta
 - **SRS-NFR-REL-NOTIF-001:** Persistent in-app notifications shall remain retrievable after reconnect even if real-time delivery fails.
 - **SRS-NFR-REL-AUTH-001:** A temporary network failure during session restoration shall result in a recoverable loading/error state, not a permanently blank screen or silent deletion of valid credentials.
 
-## 3. Current implementation notes
+### 2.5 Database backup and GPS archive
 
-- Trip and pause data are stored by backend APIs. GPS fixes are uploaded while the trip screen is foregrounded, but failed uploads are currently discarded; durable offline storage/replay and idempotency are gaps.
-- Passenger sessions become stale for count purposes after the configured heartbeat age. Commuter heartbeats are foreground-oriented; background suspension or loss of network can delay leave detection.
-- In-app notifications persist in the database and can be fetched after reconnect. Email/SMS and WebSocket delivery do not have a general durable outbox/retry service.
-- WebSocket connections are in-process; deployments with multiple workers require shared messaging for reliable cross-worker delivery.
+- **SRS-NFR-REL-BACKUP-001:** GitHub Actions shall create a full PostgreSQL dump of the current schema and data on a daily 02:00 Asia/Manila schedule, encrypt it with age, and publish the dump.age artifact to a private GitHub repository.
+- **SRS-NFR-REL-BACKUP-002:** The backup workflow shall support restoration of the encrypted dump to a separate PostgreSQL/Supabase database. Restore validation shall compare the recovered schema and data with the source dump contents.
+- **SRS-NFR-REL-GPS-ARCHIVE-001:** A separate GitHub Actions workflow shall select GPS pings at least 16 days old and publish a dump artifact containing those selected records for archival and recovery.
+- **SRS-NFR-REL-GPS-ARCHIVE-002:** The GPS archive artifact shall preserve the selected ping records and their trip references so archived data can be associated with its source trip.
+
+## 3. System behavior
+
+- Trip state and pause/resume history persist across navigation and app restart. State-changing API responses follow committed database transactions, and retryable operations use idempotent behavior.
+- GPS samples are durably queued on the Driver device during connectivity loss and synchronized after reconnection. The server acknowledges samples and deduplicates stable client identifiers; location capture follows device permission and GNSS availability.
+- Commuter queue heartbeats renew presence, and the backend excludes stale sessions even when a client closes without an explicit leave event. REST retrieval recovers the Driver count when WebSocket delivery is interrupted.
+- In-app notifications persist for retrieval after reconnect. Email, SMS, and WebSocket delivery are handled independently from committed account/trip state, with retry behavior for transient delivery failures.
+- GitHub Actions produces a daily age-encrypted full-database dump artifact and a separate GPS-ping archive artifact for records at least 16 days old. A restore of the full dump has been tested against a separate Supabase project and compared with the original database.

@@ -2,7 +2,7 @@
 
 **Document ID:** SRS-NFR-MAINT
 **Version:** 1.0
-**Review date:** 2026-10-31
+**Review date:** 2026-11-29
 
 ## 1. Purpose and scope
 
@@ -32,9 +32,9 @@ This document defines requirements that keep backend, database, mobile applicati
 - **SRS-NFR-MAINT-DOC-001:** Functional and non-functional requirements shall identify their module scope, stable requirement IDs, implementation status, and known limitations.
 - **SRS-NFR-MAINT-DOC-002:** When system scope changes, superseded requirements shall be clearly marked historical and linked to the current baseline.
 
-## 3. Current implementation notes
+## 3. System structure
 
-- Backend source is organized into FastAPI routers, Pydantic schemas, SQLAlchemy models, services, and Alembic migrations. Mobile and web clients have API modules and screen/page modules.
-- Backend tests exist for authentication, geofence, and trips; complete automated coverage across the web and both mobile clients is not established by this review.
-- Requirements are separated by module and quality area; the With Dispatch Ticketing set is marked historical and superseded.
-- Configuration is environment-based. Hosted variables and deployed versions must be maintained separately from local `.env` files.
+- The backend separates FastAPI routers, Pydantic schemas, SQLAlchemy models, services, and Alembic migrations. Mobile and web clients separate API access from screens and pages.
+- Functional and non-functional requirements are organized by module and quality attribute. The no-dispatch set is the current baseline; dispatch-ticketing requirements remain historical in the feature branch.
+- Environment-specific API URLs, credentials, and provider configuration are supplied outside committed source. Example configuration files document required variable names without exposing secrets.
+- Critical authentication, account-management, trip, GPS, passenger-queue, notification, and audit workflows have repeatable acceptance criteria.
