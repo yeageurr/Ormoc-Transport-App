@@ -6,12 +6,12 @@ This folder owns ETA data export, feature preparation, model training, and local
 
 No ETA export or trained model exists yet. The exporter creates `data/trips_export.csv` when run; generated exports and model binaries are git-ignored because the export contains sensitive location history. The Driver app now displays an explicitly labeled distance/speed baseline when a fresh GPS fix and route geometry are available; it is not presented as a trained ML result. Do not use fabricated or synthetic rows to claim model accuracy.
 
-The active trip screen writes authenticated GPS fixes to `gps_logs` about every five seconds while foregrounded. Upload failures are dropped, so some trips may have incomplete trails. The exporter supports both current direct route-based trips and legacy dispatch-linked trips. Training still needs enough completed trips with usable GPS snapshots, route geometry, and arrival times.
+The active trip screen writes authenticated GPS fixes to `gps_logs` about every five seconds while foregrounded. Upload failures are dropped, so some trips may have incomplete trails. The exporter reads the current direct route relationship and combines eligible completed trips from all Driver accounts. It groups validation by trip ID; account identity is not a model feature. Training still needs enough completed trips with usable GPS snapshots, route geometry, and arrival times.
 
 ## Layout
 
 - `data/trips_export.csv`: generated historical route-progress snapshots; do not commit personal identifiers or raw account data.
-- `src/export_training_data.py`: reads completed trips and their persisted GPS logs from the configured backend database, map-matches each fix to the assigned route geometry, and computes the remaining-time target.
+- `src/export_training_data.py`: reads completed trips and their persisted GPS logs from the configured backend database, uses the same route-progress matcher as ETA serving, and computes the remaining-time target.
 - `src/features.py`: single source of truth for input validation and engineered model features.
 - `src/train_model.py`: trip-grouped holdout evaluation, training, and versioned `joblib` artifact output.
 - `src/predict.py`: calls the same inference service as FastAPI, loading a compatible local model when one exists, otherwise returning a transparent distance/speed estimate.
@@ -76,7 +76,7 @@ Until a trained artifact exists, inference uses `remaining_distance / usable_spe
 
 ## Model limitations and integration
 
-- The trainer requires the real `gps_logs` collection and accurate route geometry. The current mobile app does not yet write active-trip samples there.
+- The trainer requires the real `gps_logs` collection and accurate route geometry. The current mobile app writes active-trip samples there when the Driver app is foregrounded and GPS/network access is available.
 - The CSV is an intermediate artifact. Keep it access-controlled and remove or aggregate it if it contains sensitive trip traces.
 - FastAPI exposes authenticated `GET /eta/trip/{trip_id}` for the active Driver trip. It map-matches the newest trip GPS fix to the route geometry and returns the estimate, source, and location timestamp. The Driver refreshes this endpoint during the active trip and displays `--` when data is stale or route geometry is unavailable.
 - The native driver UI keeps `--` if there is no fresh GPS fix, route geometry match, or usable speed. Do not present average route duration as a live ETA by itself.
