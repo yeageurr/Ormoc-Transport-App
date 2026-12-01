@@ -24,7 +24,7 @@ export const getBorrowableVehicles = async () => {
   return response.data;
 };
 
-// Admin: edit regulatory details only (driver license and active vehicle plate).
+// Admin: edit driver personal/license details and assigned vehicle information.
 export const updateDriver = async (userId, payload) => {
   const response = await axiosClient.patch(`/accounts/drivers/${userId}`, payload);
   return response.data;
