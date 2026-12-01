@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import { type Href, useLocalSearchParams, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   Easing,
@@ -189,41 +189,56 @@ export default function IntroductionScreen() {
     <View style={styles.screen}>
       <StatusBar hidden />
 
-      <Animated.View style={[styles.header, { top: Math.max(insets.top, 20) + 4, width: width - 32 }, headerAnimatedStyle]}>
-        <Image source={require('@/assets/images/introduction/intro-logo.png')} contentFit="contain" style={styles.brandMark} />
-        <View style={styles.brandCopy}>
-          <GradientText style={{ fontSize: 20, fontFamily: 'Poppins_600SemiBold' }}>
-            OTA - <Text style={{fontStyle: 'italic', fontFamily: 'Poppins_600SemiBold'}}> Commuter's App </Text>
-          </GradientText>
-          <Text style={styles.brandSubtitle}>Ormoc Transport App for commuters</Text>
-        </View>
-      </Animated.View>
+      <ScrollView
+        style={styles.contentScroll}
+        contentContainerStyle={[
+          styles.content,
+          {
+            minHeight: height,
+            paddingTop: Math.max(insets.top, 20) + 4,
+            // Keep the final instructions scrollable above the fixed continue control.
+            paddingBottom: Math.max(insets.bottom, 20) + 128,
+          },
+        ]}
+        showsVerticalScrollIndicator={false}
+        contentInsetAdjustmentBehavior="never"
+      >
+        <Animated.View style={[styles.header, { width: width - 32 }, headerAnimatedStyle]}>
+          <Image source={require('@/assets/images/introduction/intro-logo.png')} contentFit="contain" style={styles.brandMark} />
+          <View style={styles.brandCopy}>
+            <GradientText style={{ fontSize: 20, fontFamily: 'Poppins_600SemiBold' }}>
+              OTA - <Text style={{fontStyle: 'italic', fontFamily: 'Poppins_600SemiBold'}}> Commuter's App </Text>
+            </GradientText>
+            <Text style={styles.brandSubtitle}>Ormoc Transport App for commuters</Text>
+          </View>
+        </Animated.View>
 
-      <Animated.View style={[styles.description, { top: height * (compact ? 0.185 : 0.188), width: width - 74 }, descriptionAnimatedStyle]}>
-        <Text style={styles.descriptionText}>
-          <Text style={styles.descriptionEmphasis}>OTA - Commuter’s App</Text> is a mobile app designed to provide real-time PUV-tracking application for commuters.
-        </Text>
-      </Animated.View>
+        <Animated.View style={[styles.description, { width: width - 74 }, descriptionAnimatedStyle]}>
+          <Text style={styles.descriptionText}>
+            <Text style={styles.descriptionEmphasis}>OTA - Commuter’s App</Text> is a mobile app designed to provide real-time PUV-tracking application for commuters.
+          </Text>
+        </Animated.View>
 
-      <View style={[styles.howTo, { top: height * (compact ? 0.335 : 0.342), width: width - 30 }]}>
-        <MapIllustration
-          phoneProgress={phoneProgress}
-          dialogueOneProgress={dialogueOneProgress}
-          dialogueTwoProgress={dialogueTwoProgress}
-          dialogueThreeProgress={dialogueThreeProgress}
-        />
-        <View style={styles.stepsColumn}>
-          <Animated.Text style={[styles.stepsIntro, stepsIntroAnimatedStyle]}>
-            Instead of waiting in line for hours for the next trip...
-          </Animated.Text>
-          {steps.map((step, index) => (
-            <Animated.View key={step} style={[styles.stepRow, stepAnimatedStyles[index]]}>
-              <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>
-              <Text style={styles.stepText}>{step}</Text>
-            </Animated.View>
-          ))}
+        <View style={[styles.howTo, { width: width - 30, marginTop: compact ? 28 : 52 }]}>
+          <MapIllustration
+            phoneProgress={phoneProgress}
+            dialogueOneProgress={dialogueOneProgress}
+            dialogueTwoProgress={dialogueTwoProgress}
+            dialogueThreeProgress={dialogueThreeProgress}
+          />
+          <View style={styles.stepsColumn}>
+            <Animated.Text style={[styles.stepsIntro, stepsIntroAnimatedStyle]}>
+              Instead of waiting in line for hours for the next trip...
+            </Animated.Text>
+            {steps.map((step, index) => (
+              <Animated.View key={step} style={[styles.stepRow, stepAnimatedStyles[index]]}>
+                <View style={styles.stepNumber}><Text style={styles.stepNumberText}>{index + 1}</Text></View>
+                <Text style={styles.stepText}>{step}</Text>
+              </Animated.View>
+            ))}
+          </View>
         </View>
-      </View>
+      </ScrollView>
 
       <Pressable
         accessibilityRole="button"
@@ -238,15 +253,17 @@ export default function IntroductionScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: COLORS.background },
-  header: { position: 'absolute', alignSelf: 'center', height: 102, flexDirection: 'row', alignItems: 'center', },
+  contentScroll: { flex: 1 },
+  content: { flexGrow: 1, alignItems: 'center' },
+  header: { alignSelf: 'center', height: 102, flexDirection: 'row', alignItems: 'center' },
   brandMark: { width: 118, height: 100 },
   brandCopy: { flex: 1, paddingLeft: 8, paddingTop: 13 },
   brandSubtitle: { color: COLORS.darkBlue, fontFamily: 'Poppins_400Regular_Italic', fontSize: 11, lineHeight: 15 },
-  description: { position: 'absolute', alignSelf: 'center', margin: 25 },
-  descriptionText: { color: COLORS.text, fontFamily: 'Poppins_400Regular', fontSize: 14, lineHeight: 21 },
+  description: { alignSelf: 'center', marginTop: 14 },
+  descriptionText: { color: COLORS.text, fontFamily: 'Poppins_400Regular', fontSize: 14, lineHeight: 22 },
   descriptionEmphasis: { color: COLORS.blue, fontFamily: 'Poppins_700Bold', fontStyle: 'italic' },
-  howTo: { position: 'absolute', alignSelf: 'center', flexDirection: 'column', alignItems: 'center', marginTop: 15, gap: 5, flex: 1 },
-  mapIllustration: { width: '47%', height: 174, position: 'relative', marginBottom: 25 },
+  howTo: { alignSelf: 'center', flexDirection: 'column', alignItems: 'center', gap: 5 },
+  mapIllustration: { width: '47%', height: 174, position: 'relative', marginBottom: 20 },
   phoneScreen: { position: 'absolute', left: 1, top: 9, width: 69, height: 128, overflow: 'hidden', borderRadius: 6, backgroundColor: '#F6F2DD' },
   phoneFrame: { position: 'absolute', left: 26, top: 23, width: 72, height: 144, zIndex: 1 },
   phoneImage: { width: 72, height: 144 },
@@ -264,12 +281,12 @@ const styles = StyleSheet.create({
   dialogueOneImage: { width: 100, height: 65 },
   dialogueTwoImage: { width: 100, height: 65 },
   dialogueThreeImage: { width: 100, height: 65 },
-  stepsColumn: { flex: 1, paddingTop: 0, paddingLeft: 3, width: '100%' },
-  stepsIntro: { color: COLORS.blue, fontFamily: 'Poppins_500Medium', fontSize: 16, lineHeight: 13, marginBottom: 7 },
-  stepRow: { minHeight: 35, flexDirection: 'row', alignItems: 'center', marginBottom: 1, gap: 8, marginTop: 2,  },
-  stepNumber: { width: 23, height: 23, borderRadius: '100%', borderWidth: 2, borderColor: '#269DD9', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-  stepNumberText: { color: COLORS.blue, fontFamily: 'Poppins_600SemiBold', fontSize: 13, lineHeight: 12 },
-  stepText: { flex: 1, color: '#007DC3', fontFamily: 'Poppins_500Medium', fontSize: 15,  },
+  stepsColumn: { paddingTop: 0, paddingLeft: 3, width: '100%' },
+  stepsIntro: { color: COLORS.blue, fontFamily: 'Poppins_500Medium', fontSize: 16, lineHeight: 23, marginBottom: 7 },
+  stepRow: { minHeight: 35, flexDirection: 'row', alignItems: 'center', marginBottom: 1, gap: 8, marginTop: 2, paddingVertical: 2 },
+  stepNumber: { width: 23, height: 23, borderRadius: 12, borderWidth: 2, borderColor: '#269DD9', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  stepNumberText: { color: COLORS.blue, fontFamily: 'Poppins_600SemiBold', fontSize: 13, lineHeight: 17 },
+  stepText: { flex: 1, color: '#007DC3', fontFamily: 'Poppins_500Medium', fontSize: 15, lineHeight: 22 },
   continueTapArea: { position: 'absolute', left: 0, right: 0, minHeight: 60, alignItems: 'center', justifyContent: 'center', paddingVertical: 16 },
   continueText: { color: '#208ED6', fontFamily: 'Poppins_400Regular', fontSize: 13, includeFontPadding: true, textAlign: 'center', paddingVertical: 3 },
 });

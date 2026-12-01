@@ -78,7 +78,7 @@ export default function EntranceScreen() {
       <StatusBar hidden />
 
       <Animated.View style={[styles.screenContent, exitAnimatedStyle]}>
-      <View style={[styles.welcomeGroup, { top: height * 0.182 }]}>
+      <View style={[styles.welcomeGroup, { top: height * 0.182, width: '100%' }]}>
         <Animated.View style={[styles.logoCircle, logoAnimatedStyle]}>
           <Image
             source={require('@/assets/images/ormoc-transport-logo.png')}
@@ -88,9 +88,14 @@ export default function EntranceScreen() {
           />
         </Animated.View>
 
-        <Animated.View style={[styles.welcomeLabels, labelsAnimatedStyle]}>
-          <Text style={styles.greeting}>Welcome, fellow</Text>
-          <GradientText style={{ fontSize: 29, fontFamily: 'Poppins_600SemiBold' }}>
+        <Animated.View style={[styles.welcomeLabels, { width: '100%' }, labelsAnimatedStyle]}>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={styles.greeting}>Welcome, fellow</Text>
+          <GradientText
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+            style={styles.welcomeTitle}
+          >
             Ormocanons!
           </GradientText>
         </Animated.View>
@@ -101,7 +106,14 @@ export default function EntranceScreen() {
         accessibilityLabel="Tap to continue"
         onPress={continueToIntroduction}
         style={[styles.continueTapArea, { bottom: Math.max(insets.bottom, 20) + 44 }]}>
-        <Animated.Text style={[styles.continueText, guideAnimatedStyle]}>Tap to continue</Animated.Text>
+        <Animated.Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+          style={[styles.continueText, guideAnimatedStyle]}
+        >
+          Tap to continue
+        </Animated.Text>
       </Pressable>
       </Animated.View>
     </View>
@@ -138,6 +150,15 @@ const styles = StyleSheet.create({
   welcomeLabels: {
     marginTop: 10,
     alignItems: 'center',
+    paddingHorizontal: 8,
+  },
+  welcomeTitle: {
+    width: '100%',
+    color: COLORS.title,
+    fontSize: 29,
+    fontFamily: 'Poppins_600SemiBold',
+    lineHeight: 38,
+    textAlign: 'center',
   },
   greeting: {
     color: COLORS.text,
@@ -159,9 +180,12 @@ const styles = StyleSheet.create({
     color: COLORS.accent,
   },
   continueText: {
+    width: '100%',
+    flexShrink: 0,
     color: '#208ED6',
     fontFamily: 'Poppins_400Regular',
     fontSize: 13,
+    lineHeight: 20,
     includeFontPadding: true,
     textAlign: 'center',
     paddingVertical: 3,
