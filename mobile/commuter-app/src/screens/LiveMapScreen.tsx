@@ -27,6 +27,12 @@ function delayNoticeLabel(reason: string) {
   }
 }
 
+function formatEta(minutes: number | null) {
+  if (minutes == null || !Number.isFinite(minutes)) return 'Updating…';
+  if (minutes < 1) return '<1 min';
+  return `${Math.round(minutes)} min`;
+}
+
 function isPlusCode(value: string) {
   const leadingPart = value.split(',')[0].trim();
   return /^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{2,3}$/i.test(leadingPart);
@@ -670,7 +676,7 @@ function VehicleCard({ vehicle, route, onClose }: { vehicle: CommuterVehicle; ro
     <Text style={styles.headingCaption}>{directionCaption}</Text>
     <Text numberOfLines={1} style={styles.headingValue}>{heading}</Text>
     <View style={styles.vehicleMetrics}>
-      <View style={styles.vehicleMetric}><Text style={styles.vehicleMetricValue}>--</Text><Text style={styles.vehicleMetricLabel}>ETA</Text></View>
+      <View style={styles.vehicleMetric}><Text style={styles.vehicleMetricValue}>{formatEta(vehicle.eta_minutes)}</Text><Text style={styles.vehicleMetricLabel}>ETA</Text></View>
       <View style={styles.vehicleMetricDivider} />
       <View style={styles.vehicleMetric}><Text style={styles.vehicleMetricValue}>{elapsedLabel}</Text><Text style={styles.vehicleMetricLabel}>Elapsed time</Text></View>
       <View style={styles.vehicleMetricDivider} />
