@@ -1,0 +1,152 @@
+' DFD source for the current no-dispatch system.
+' Render each @startuml ... @enduml block as an individual diagram.
+
+@startuml DFD_Level_0_Context
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+rectangle "System Administrator\nAdmin Web Portal" as Admin
+rectangle "Driver\nDriver Mobile App" as Driver
+rectangle "Commuter\nCommuter Mobile App" as Commuter
+circle "0. Ormoc Transport Tracking and\nCommuter Information System" as System
+
+Admin --> System : Sign-in, account and vehicle changes, audit queries
+System --> Admin : Session result, Driver and vehicle records, audit results
+Driver --> System : Sign-in, profile changes, trip actions, GPS samples, queue-count request
+System --> Driver : Session result, route data, trip results, trip history, queue count, notifications
+Commuter --> System : Route and map requests, queue join and heartbeat with location
+System --> Commuter : Routes, live vehicle positions, delay notices, queue status
+@enduml
+
+@startuml DFD_Level_1_GPS_Live_Map
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+rectangle "Driver Mobile App" as DriverApp
+rectangle "Commuter Mobile App" as CommuterApp
+circle "2.1 Validate and save\ntrip GPS sample" as P21
+circle "2.2 Update latest\nDriver location" as P22
+circle "2.3 Build public\nlive vehicle response" as P23
+database "D2.1 trips" as Trips
+database "D2.2 gps_logs" as GpsLogs
+database "D2.3 driver_locations" as DriverLocations
+database "D2.4 routes, destinations,\nvehicles and trip context" as RouteVehicleData
+
+DriverApp --> P21 : Trip ID, coordinates, speed, accuracy
+Trips --> P21 : Trip owner and completion state
+P21 --> GpsLogs : Accepted sample for active owned trip
+P21 --> DriverApp : Accepted or rejected result
+
+DriverApp --> P22 : Coordinates and speed
+P22 --> DriverLocations : Latest foreground location and timestamp
+P22 --> DriverApp : Update result
+
+CommuterApp --> P23 : Periodic live-vehicle request
+DriverLocations --> P23 : Latest recorded vehicle locations
+RouteVehicleData --> P23 : Vehicle, route, destination and trip context
+P23 --> CommuterApp : Public vehicle positions and route context
+
+note bottom of P21
+Current behavior: trip GPS uploads are immediate.
+Failed uploads are not queued for later replay.
+end note
+@enduml
+
+@startuml DFD_Level_1_Trip_Delay_Notice
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+rectangle "Driver Mobile App" as DriverApp
+rectangle "Commuter Mobile App" as CommuterApp
+circle "3.1 Validate and record\ntrip start, pause, resume, end" as P31
+circle "3.2 Publish active\nroute delay notice" as P32
+database "D3.1 trips" as Trips
+database "D3.2 trip_pause_events" as PauseEvents
+database "D3.3 users, vehicles, routes\nand terminals" as TripReferenceData
+
+DriverApp --> P31 : Route, direction, outgoing GPS fix, trip action
+TripReferenceData --> P31 : Driver, vehicle, route and terminal geofence data
+Trips --> P31 : Existing active-trip state
+P31 --> Trips : Trip state and timestamps
+P31 --> PauseEvents : Pause, resume, reason, details, broadcast choice
+P31 --> DriverApp : Trip action result and current state
+
+CommuterApp --> P32 : Periodic active-notice request
+PauseEvents --> P32 : Broadcast choice, reason, details, pause/resume state
+Trips --> P32 : Route and trip state
+P32 --> CommuterApp : Current route-matched delay notices
+@enduml
+
+@startuml DFD_Level_1_Commuter_Queue
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+rectangle "Commuter Mobile App" as CommuterApp
+rectangle "Driver Mobile App" as DriverApp
+circle "4.1 Validate geofence and\ncreate/update queue session" as P41
+circle "4.2 Calculate active\nroute queue count" as P42
+circle "4.3 Push count change\nto connected Driver" as P43
+database "D4.1 terminals" as Terminals
+database "D4.2 routes" as Routes
+database "D4.3 passenger_queue_entries" as QueueEntries
+database "D4.4 trips" as Trips
+rectangle "Process-memory\nWebSocket connections" as WebSockets
+
+CommuterApp --> P41 : Route, coordinates, session token, heartbeat
+Terminals --> P41 : Terminal boundary
+Routes --> P41 : Route-to-terminal relationship
+P41 --> QueueEntries : Create or refresh session / deactivate outside session
+P41 --> CommuterApp : Join or heartbeat result
+
+QueueEntries --> P42 : Active non-stale sessions
+Trips --> P42 : Driver's current-day route
+DriverApp --> P42 : REST count refresh
+P42 --> DriverApp : Current route count
+P42 --> P43 : Count-change event
+P43 --> WebSockets : Best-effort WebSocket event
+WebSockets --> DriverApp : passenger_queue_count event
+
+note right of WebSockets
+Delivery is best-effort and process-local.
+REST can refresh persisted count state.
+end note
+@enduml
+
+@startuml DFD_Level_1_Admin_Account_Audit
+left to right direction
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+rectangle "Admin Web Portal" as AdminWeb
+circle "5.1 Authenticate and\nauthorize Administrator" as P51
+circle "5.2 Create or update\nDriver and vehicle records" as P52
+circle "5.3 Record supported\naudit action" as P53
+circle "5.4 Retrieve audit\nrecords for review" as P54
+database "D5.1 accounts" as Accounts
+database "D5.2 users" as Users
+database "D5.3 vehicles" as Vehicles
+database "D5.4 audit_logs" as AuditLogs
+
+AdminWeb --> P51 : Credentials
+Accounts --> P51 : Account role, status and password hash
+P51 --> AdminWeb : Session result
+
+AdminWeb --> P52 : Driver details, vehicle details or selected vehicle ID
+Accounts --> P52 : Account identity and uniqueness checks
+Users --> P52 : Driver profile and vehicle ownership relationships
+Vehicles --> P52 : Vehicle eligibility and uniqueness checks
+P52 --> Accounts : Create or update account
+P52 --> Users : Create or update Driver profile
+P52 --> Vehicles : Create vehicle or borrower relationship
+P52 --> AdminWeb : Operation result
+
+P52 --> P53 : Actor, action, target, outcome and context
+P53 --> AuditLogs : Audit record
+AdminWeb --> P54 : Audit filters and detail request
+AuditLogs --> P54 : Matching audit records
+P54 --> AdminWeb : Audit results
+@enduml
