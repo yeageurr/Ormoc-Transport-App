@@ -3,7 +3,8 @@ backend/.env
 backend/.venv/
 __pycache__
 node_modules
-web_ui/web/public/
+web_ui/web/public/*
+!web_ui/web/public/ormoc-driver-mark.png
 web_ui/web/.gitignore
 .vscode
 tests.py
