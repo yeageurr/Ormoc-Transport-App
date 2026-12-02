@@ -10,6 +10,7 @@ import ResetPassword from "./pages/auth/ResetPassword";
 import Users from "./pages/admin/Users"
 import AuditLogs from "./pages/admin/AuditLogs";
 import AdminAccount from "./pages/admin/AdminAccount";
+import LandingPage from "./pages/public/LandingPage";
 
 
 function App() {
@@ -17,24 +18,22 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
+          <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
           <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPassword /></PublicOnlyRoute>} />
           <Route path="/reset-password" element={<PublicOnlyRoute><ResetPassword /></PublicOnlyRoute>} />
 
-          {/* Admin Layout Wrapper */}
           <Route
-            path="/"
             element={
               <ProtectedRoute requiredRole="admin">
                 <AdminLayout />
               </ProtectedRoute>
-              }
-            >
-            <Route index element={<Navigate to="/users" replace />} />
-            <Route path="users" element={<Users />} />
-            <Route path="audit-logs" element={<AuditLogs />} />
-            <Route path="account" element={<AdminAccount />} />
-            <Route path="*" element={<Navigate to="/users" replace />} />
+            }
+          >
+            <Route path="/users" element={<Users />} />
+            <Route path="/audit-logs" element={<AuditLogs />} />
+            <Route path="/account" element={<AdminAccount />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
       </BrowserRouter>

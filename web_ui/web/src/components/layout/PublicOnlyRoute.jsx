@@ -9,7 +9,7 @@ export default function PublicOnlyRoute({ children }) {
   }
 
   if (account) {
-    return <Navigate to="/dashboard" replace />;
+    return <Navigate to="/users" replace />;
   }
 
   return children;
