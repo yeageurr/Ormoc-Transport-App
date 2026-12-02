@@ -10,7 +10,9 @@ web_ui/web/.gitignore
 tests.py
 .env
 .gitignore
-ormoctransportapp
+ormoctransportapp/*
+!ormoctransportapp/SRS_Smart_Public_Transport_Tracking_and_Commuter_Information_System_v12.pdf
+!ormoctransportapp/SRS_Smart_Public_Transport_Tracking_and_Commuter_Information_System_v12.md
 .envrc
 ai_ml/data/trips_export.csv
 ai_ml/models/*.joblib
