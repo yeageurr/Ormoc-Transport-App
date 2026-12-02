@@ -14,6 +14,7 @@ axiosClient.interceptors.response.use(
   (error) => {
     const backendError = error.response?.data?.error;
     const publicAuthPaths = new Set([
+      "/",
       "/login",
       "/forgot-password",
       "/reset-password",
