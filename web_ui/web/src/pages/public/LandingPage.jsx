@@ -49,9 +49,6 @@ export default function LandingPage() {
           <img className="h-12 w-12 object-contain" src={ormocDriverMark} alt="Ormoc Transport App logo" />
           <span className="text-base font-semibold leading-tight sm:text-lg">Ormoc Transport App</span>
         </Link>
-        <Link to="/login" className="rounded-lg border border-[#7ebbd2] bg-white/60 px-4 py-2 text-sm font-semibold text-[#174354] transition hover:bg-white">
-          Admin sign in
-        </Link>
       </header>
 
       <section className="mx-auto grid w-full max-w-7xl gap-12 px-5 pb-16 pt-12 sm:px-8 sm:pt-20 lg:grid-cols-[1.1fr_.9fr] lg:items-center lg:px-12 lg:pb-24">
