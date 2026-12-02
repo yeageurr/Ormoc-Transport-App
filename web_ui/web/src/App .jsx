@@ -33,8 +33,8 @@ function App() {
             <Route path="/users" element={<Users />} />
             <Route path="/audit-logs" element={<AuditLogs />} />
             <Route path="/account" element={<AdminAccount />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>
