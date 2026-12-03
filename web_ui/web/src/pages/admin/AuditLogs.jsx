@@ -90,13 +90,13 @@ export default function AuditLogs() {
         <select
           value={targetTable}
           onChange={(e) => setTargetTable(e.target.value)}
-          className={adminFilterClassName}
+          className={`${adminFilterClassName} max-[520px]:w-full`}
         >
           {targetTableOptions.map((opt) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
-        <select value={actorRole} onChange={(event) => setActorRole(event.target.value)} className={adminFilterClassName} aria-label="Filter by actor">
+        <select value={actorRole} onChange={(event) => setActorRole(event.target.value)} className={`${adminFilterClassName} max-[520px]:w-full`} aria-label="Filter by actor">
           <option value="">All actors</option>
           <option value="admin">Admin</option>
           <option value="driver">Drivers</option>
@@ -124,7 +124,8 @@ export default function AuditLogs() {
             <p className="m-0 text-xs">Try another date, actor, or activity filter.</p>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-auto">
+          <>
+          <div className="hidden min-h-0 flex-1 overflow-auto sm:block">
           <table className="w-full min-w-[900px] border-collapse text-left text-[13px] text-[#29485a]">
             <thead className="sticky top-0 z-10 bg-white">
               <tr>
@@ -157,6 +158,25 @@ export default function AuditLogs() {
             </tbody>
           </table>
           </div>
+          <div className="min-h-0 flex-1 space-y-2 overflow-auto py-2 sm:hidden">
+            {filteredLogs.map((log) => (
+              <article key={log.audit_id} className="rounded-lg border border-[#d7e9f1] bg-[#fbfeff] p-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="m-0 font-semibold text-[#244659]">{log.action}</p>
+                    <p className="mb-0 mt-1 text-[#718792]">{dateTime(log.created_at)}</p>
+                  </div>
+                  <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold capitalize ${log.outcome === "success" ? "bg-[#e9faf2] text-[#008b43]" : "bg-[#fff0f0] text-[#c1363b]"}`}>{log.outcome || "success"}</span>
+                </div>
+                <dl className="mt-3 space-y-2 border-t border-[#e3edf1] pt-2">
+                  <div><dt className="text-[#718792]">Performed by</dt><dd className="m-0 text-[#29485a]">{log.actor?.display_name || log.actor?.account_code || (log.actor_id ? `#${log.actor_id}` : "System")} <span className="capitalize text-[#718792]">({log.actor?.role?.replaceAll("_", " ") || log.actor_type})</span></dd></div>
+                  <div><dt className="text-[#718792]">Target</dt><dd className="m-0 capitalize text-[#29485a]">{log.target_table} #{log.target_id}</dd></div>
+                  <div><dt className="text-[#718792]">Details</dt><dd className="m-0 break-words text-[#526d79]">{log.details || "—"}</dd></div>
+                </dl>
+              </article>
+            ))}
+          </div>
+          </>
         )}
       </div>
 

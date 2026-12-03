@@ -181,8 +181,8 @@ export default function AdminAccount() {
         </dl>
 
         <div className="mt-6 flex flex-wrap gap-3 border-t border-[#e3edf1] pt-5">
-          <button type="button" onClick={() => setPasswordModalOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-md border border-[#168dff] bg-[#168dff] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0876db]"><KeyRound size={16} />Change Password</button>
-          <button type="button" onClick={() => { setPageError(""); setEmailModalOpen(true); }} className="inline-flex h-10 items-center gap-2 rounded-md border border-[#a8d5e8] bg-white px-4 text-sm font-semibold text-[#24566c] transition-colors hover:bg-[#f2f9fc]"><Mail size={16} />Change Email</button>
+          <button type="button" onClick={() => setPasswordModalOpen(true)} className="inline-flex h-10 items-center gap-2 rounded-md border border-[#168dff] bg-[#168dff] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0876db] max-[520px]:min-h-11"><KeyRound size={16} />Change Password</button>
+          <button type="button" onClick={() => { setPageError(""); setEmailModalOpen(true); }} className="inline-flex h-10 items-center gap-2 rounded-md border border-[#a8d5e8] bg-white px-4 text-sm font-semibold text-[#24566c] transition-colors hover:bg-[#f2f9fc] max-[520px]:min-h-11"><Mail size={16} />Change Email</button>
         </div>
       </section>
 

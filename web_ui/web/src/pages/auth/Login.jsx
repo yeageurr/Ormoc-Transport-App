@@ -55,15 +55,15 @@ export default function Login() {
   };
 
   return (
-    <div className="relative flex min-h-screen w-screen items-center justify-center bg-[#A9E4FF] px-4"> {/* body wrapper */}
+    <div className="relative flex min-h-dvh w-full items-center justify-center bg-[#A9E4FF] px-4 py-6"> {/* body wrapper */}
 
-      <div className="w-[457px] h-max flex flex-col items-right justify-between"> {/* form wrapper */}
+      <div className="flex h-max w-full max-w-[457px] flex-col justify-between"> {/* form wrapper */}
         <div className="flex flex-col items-center mb-8"> {/* Web Title */}
           <img className="mb-3 h-20 w-20 object-contain" src={ormocDriverMark} alt="Ormoc City transport logo" />
           <h1 className="text-center text-2xl font-semibold text-[#173b4e]">Ormoc Transport App</h1>
         </div>
 
-        <div className="flex h-max w-full flex-col items-start justify-center gap-y-8 rounded-xl border border-[#d4e4eb] bg-[#f5fbff] px-8 py-7 shadow-[0_12px_35px_rgba(10,44,63,0.12)] max-sm:px-5">
+        <div className="flex h-max w-full flex-col items-start justify-center gap-y-8 rounded-xl border border-[#d4e4eb] bg-[#f5fbff] px-8 py-7 shadow-[0_12px_35px_rgba(10,44,63,0.12)] max-sm:px-5 max-sm:py-5">
           <div className="w-full h-max flex flex-col items-start justify-center">
             <h2 className="mb-1 text-xl font-semibold text-[#173b4e]">Admin Login</h2>
 
@@ -137,7 +137,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={isSubmitting}
-              className="mt-2 flex h-[35px] w-full items-center justify-center rounded-md border-0 bg-[#168dff] font-semibold text-white transition-colors hover:bg-[#0876db] disabled:opacity-60"
+              className="mt-2 flex h-[35px] w-full items-center justify-center rounded-md border-0 bg-[#168dff] font-semibold text-white transition-colors hover:bg-[#0876db] disabled:opacity-60 max-[520px]:h-11"
             >
               {isSubmitting ? "Signing in..." : "Sign In"}
             </button>
@@ -145,7 +145,7 @@ export default function Login() {
         </div>
       </div>
       {error && (
-        <div className={`fixed left-1/2 top-6 z-50 -translate-x-1/2 rounded-md border border-[#f3c9c9] bg-rose-50 px-4 py-3 text-sm text-rose-700 shadow-lg transition-all duration-300 ease-in-out ${
+        <div className={`fixed left-1/2 top-6 z-50 w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 rounded-md border border-[#f3c9c9] bg-rose-50 px-4 py-3 text-sm text-rose-700 shadow-lg transition-all duration-300 ease-in-out ${
             isVisible
               ? "translate-y-0 opacity-100"
               : "-translate-y-16 opacity-0"

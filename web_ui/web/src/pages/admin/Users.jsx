@@ -109,7 +109,7 @@ export default function Users() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className={adminFilterClassName}
+            className={`${adminFilterClassName} max-[520px]:w-full`}
           >
             {UserAccountStatus.map(({value, label}) => (
               <option
@@ -149,7 +149,8 @@ export default function Users() {
               <p className="m-0 text-xs">Try another search or status filter.</p>
             </div>
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto"><table className="w-full min-w-[800px] border-collapse text-left text-[11px] text-[#29485a]">
+            <>
+            <div className="hidden min-h-0 flex-1 overflow-auto sm:block"><table className="w-full min-w-[800px] border-collapse text-left text-[11px] text-[#29485a]">
               <thead className="sticky top-0 z-10 bg-white">
                 <tr>
                   <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Name</th>
@@ -201,6 +202,30 @@ export default function Users() {
                 ))}
               </tbody>
             </table></div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-auto py-2 sm:hidden">
+              {filteredDrivers.map((driver) => (
+                <article key={driver.user_id} className="rounded-lg border border-[#d7e9f1] bg-[#fbfeff] p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="m-0 truncate text-sm font-semibold text-[#244659]">{driver.first_name} {driver.last_name}</h2>
+                      <p className="mb-0 mt-1 text-xs text-[#647c87]">Driver ID: {driver.driver_id || "—"}</p>
+                    </div>
+                    {statusBadge(driver.account?.status)}
+                  </div>
+                  <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                    <div className="min-w-0"><dt className="text-[#718792]">Vehicle</dt><dd className="m-0 truncate font-semibold text-[#29485a]">{driver.vehicle_plate_number?.toUpperCase() || "—"}</dd></div>
+                    <div className="min-w-0"><dt className="text-[#718792]">Contact</dt><dd className="m-0 truncate text-[#29485a]">{driver.contact_number || "—"}</dd></div>
+                    <div className="col-span-2 min-w-0"><dt className="text-[#718792]">Email</dt><dd className="m-0 break-all text-[#29485a]">{driver.email || "—"}</dd></div>
+                  </dl>
+                  <div className="mt-3 flex justify-end gap-2 border-t border-[#e3edf1] pt-2">
+                    <button title="Edit driver and vehicle details" aria-label={`Edit driver and vehicle details for ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#0879ac] hover:bg-[#e8f6fc] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setEditingDriver(driver)}><Pencil size={18} /></button>
+                    <button title={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} aria-label={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} className="h-11 w-11 rounded text-[#b57600] hover:bg-[#fff4d9] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setPendingAction({ type: driver.account?.status === "active" ? "suspend" : "reactivate", driver })}>{driver.account?.status === "active" ? <Power size={18} /> : <RotateCcw size={18} />}</button>
+                    <button title="Deactivate User" aria-label={`Deactivate ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#c1363b] hover:bg-[#fff0f0] disabled:opacity-40" disabled={actioningId === driver.user_id || driver.account?.status === "disabled"} onClick={() => setPendingAction({ type: "delete", driver })}><Trash2 size={18} /></button>
+                  </div>
+                </article>
+              ))}
+            </div>
+            </>
           )}
         </div>
 

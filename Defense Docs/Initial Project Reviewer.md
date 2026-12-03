@@ -12,7 +12,7 @@ The system helps commuters see active multicabs on a map and provides drivers wi
 
 ### Included scope
 
-- **Pilot routes:** Ormoc City Terminal routes for Albuera, Sabang Bao, Puertobello, and Valencia, as listed in the route seed data. Whether a route is currently offered depends on its active status in the deployed database.
+- **Pilot routes:** Five Ormoc City Terminal routes: Albuera, Sabang Bao, Puertobello, Valencia, and Montebello.
 - **Vehicle class:** Multicabs. Driver and vehicle administration, trip tracking, commuter map presentation, and ETA are scoped around multicab operations.
 - **Users:** Drivers and System Administrators have accounts. Commuters use the map and anonymous passenger-presence queue without creating an account.
 - **Core functions:** Route-based one-way trips, live/recorded GPS, commuter vehicle map, ETA prediction, optional delay notices, anonymous terminal passenger-presence tracking, Driver account/vehicle management, audit history, and backup/recovery.
@@ -34,10 +34,10 @@ The system helps commuters see active multicabs on a map and provides drivers wi
 | Maps and location | Mapbox SDK and device location services | Mapbox renders route geometry and vehicle markers. The phone's location provider supplies GPS fixes; the backend stores trip samples and the latest Driver location. |
 | Admin web portal | React, Vite, Tailwind CSS | React supports the account-management interface, Vite provides a fast development/build workflow, and Tailwind keeps page styling consistent. It is a focused portal for Driver/vehicle management and audit review. |
 | Backend API | Python, FastAPI, Pydantic | FastAPI provides typed request validation and REST/WebSocket endpoints with a lightweight ASGI runtime. Python also keeps backend services in the same language ecosystem as the ETA model and its data-processing pipeline. |
-| ORM and schema migrations | SQLAlchemy and Alembic | SQLAlchemy maps relational entities to application models; Alembic versions schema changes so local and hosted databases can be upgraded in a controlled order. |
+| ORM and schema migrations | SQLAlchemy and Alembic | SQLAlchemy maps relational entities to application models; Alembic versions schema changes so development and hosted databases can be upgraded in a controlled order. |
 | Database | PostgreSQL hosted on Supabase | PostgreSQL provides relational constraints, transactions, indexes, and JSON support. Supabase supplies managed PostgreSQL hosting suited to a capstone deployment, while the database remains accessible through standard PostgreSQL tooling. Coordinates are stored as numeric latitude/longitude and route geometry as JSON; the project does not depend on PostGIS for its current geofence/map logic. |
 | Real-time updates | WebSockets, with REST refresh/recovery | WebSockets push queue-count and targeted notification events to connected Driver clients without waiting for the next poll. REST remains the durable read/write interface and can refresh the count after a dropped connection. The Commuter live map polls the backend for current vehicle and delay-notice data. |
-| ETA model | scikit-learn `HistGradientBoostingRegressor`, with pandas/NumPy/joblib | The model estimates remaining trip time from route progress, GPS speed, route-level speed context, elapsed time, direction, and local time features. HistGradientBoostingRegressor handles nonlinear tabular relationships; the API can use a clearly labeled distance/speed fallback when the model or required live inputs are unavailable. |
+| ETA model | scikit-learn `HistGradientBoostingRegressor`, with pandas/NumPy/joblib | The model estimates remaining trip time from route progress, GPS speed, route-level speed context, elapsed time, direction, and time-of-day features. HistGradientBoostingRegressor handles nonlinear tabular relationships; the API can use a clearly labeled distance/speed fallback when the model or required live inputs are unavailable. |
 | Messaging | SMTP email and UniSMS | Email and SMS deliver account verification and password-recovery codes or account notices through provider integrations configured in the backend environment. Provider credentials stay outside source code. |
 | Backup and archival automation | GitHub Actions and `age` encryption | Scheduled workflows run independently of application traffic, can use protected GitHub secrets, and publish recovery artifacts outside the live database service. `age` public-key encryption lets the workflow encrypt without possessing the private decryption key. |
 
@@ -102,7 +102,7 @@ The team operates the scheduled backup workflows in a **separate private GitHub 
 - Restore it to a PostgreSQL/Supabase target, preferably a separate recovery/test project first.
 - Validate the restored schema and data before treating it as a recovery copy.
 
-The team reports testing recovery by restoring a dump into a separate Supabase project and comparing the restored database with the source. The operational goal for scheduled backups is a worst-case recovery point of up to 24 hours, based on the daily schedule; actual recovery time depends on dump size, transfer, and restore duration.
+The team completed a recovery exercise by restoring a dump into a separate Supabase project and comparing the restored database with the source. The operational goal for scheduled backups is a worst-case recovery point of up to 24 hours, based on the daily schedule; actual recovery time depends on dump size, transfer, and restore duration.
 
 GitHub Actions is used because scheduled automation is repeatable, independent of a developer workstation, and can store deployment credentials as protected secrets. The private repository keeps the encrypted recovery copy off the primary database platform. Encryption limits the value of an artifact if repository access is compromised, provided the decryption key remains protected separately.
 
