@@ -402,7 +402,9 @@ export default function RecordTripScreen() {
       : `Ormoc City Terminal → ${selectedRoute.destination.name}`
     : 'Select a route';
   const isTripPaused = Boolean(activeTrip?.pause_events?.some((event) => event.resumed_at == null));
-  const canStart = selectedRouteId != null && vehicle != null && (selectedDirection === 'returning' || location != null);
+  const canStart = selectedRouteId != null && vehicle != null && (
+    selectedDirection === 'returning' || location?.geofence?.currently_inside === true
+  );
   const averageDuration = selectedRoute?.average_travel_duration ?? null;
   const routeDistance = selectedRoute?.distance ?? null;
   const averageDurationText = averageDuration == null ? '— min' : `${Math.round(averageDuration)} min`;
@@ -608,7 +610,7 @@ export default function RecordTripScreen() {
                 onPress={() => void handleStart()}
                 disabled={isLoading || isStarting || !canStart}
                 style={[styles.startButton, (!canStart || isStarting) && styles.disabledButton]}>
-                {isLoading || isStarting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.startText}>{selectedRouteId == null ? 'Select a route' : !vehicle ? 'Vehicle unavailable' : selectedDirection === 'outgoing' && !location ? 'Waiting for GPS' : 'Start Trip'}</Text>}
+                {isLoading || isStarting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.startText}>{selectedRouteId == null ? 'Select a route' : !vehicle ? 'Vehicle unavailable' : selectedDirection === 'outgoing' && !location ? 'Waiting for GPS' : selectedDirection === 'outgoing' && location.geofence?.error ? 'Terminal check failed' : selectedDirection === 'outgoing' && location.geofence?.currently_inside !== true ? 'Waiting for terminal' : 'Start Trip'}</Text>}
               </Pressable>
             </View>
           </>
