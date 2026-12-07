@@ -1,161 +1,124 @@
 # Ormoc Transport App
 
-A real-time PUV/multicab dispatch, tracking, and administration system for Ormoc City, Leyte. It includes a FastAPI/PostgreSQL backend, React admin web app, Expo mobile apps, and ETA utilities.
+**Project:** Smart Public Transport Tracking and Commuter Information System with GPS-Based Predictive Arrival Estimation for Multicabs in Ormoc City
 
-## Project structure
+This repository contains the Driver and Commuter mobile apps, System Administrator web portal, FastAPI backend, PostgreSQL schema, and ETA model utilities for the five pilot routes in Ormoc City.
 
-| Directory | Purpose |
-| --- | --- |
-| `backend/` | FastAPI API, PostgreSQL models, Alembic migrations, seeds, and tests |
-| `web_ui/web/` | React + Vite admin dashboard |
-| `mobile/driver-app/` | Expo/React Native driver app |
-| `mobile/commuter-app/` | Expo/React Native commuter app |
-| `ai_ml/` | ETA model utilities |
-| `UIs/` | UI reference images |
+## Documentation
 
-## Tools and libraries
+- [Installation Guide](Defense%20Docs/Deployment%20and%20Installation%20Guides/Installation%20Guide.md) — end-user app installation and developer workstation setup.
+- [Deployment Guide](Defense%20Docs/Deployment%20and%20Installation%20Guides/Deployment%20Guide.md) — hosting, release configuration, database migrations, EAS builds, and rollback procedures.
+- [System Administrator User Manual](Defense%20Docs/System%20Administrator%20User%20Manual.md)
+- [Driver User Manual](Defense%20Docs/Driver%20User%20Manual.md)
+- [Commuter User Manual](Defense%20Docs/Commuter%20User%20Manual.md)
+- [Current SRS (v12)](ormoctransportapp/SRS_Smart_Public_Transport_Tracking_and_Commuter_Information_System_v12.md)
+- [System Architecture](System%20Architecture.md)
+- [Database Model](Functional%20Requirements/Database%20Model.md) · [Database Matrix](Functional%20Requirements/Database%20Matrix.md) · [ERD](Defense%20Docs/Entity%20Relationship%20Diagram.pdf)
+- [DFD source and diagrams](Defense%20Docs/Evidence/System%20Design%20Diagrams/DFD/DFD%20Diagrams.md) · [UML source and diagrams](Defense%20Docs/Evidence/System%20Design%20Diagrams/UML/UML%20Diagrams.md)
 
-### Backend
+## Deployed system configuration
 
-- Python 3.11+, FastAPI, and Uvicorn
-- SQLAlchemy, psycopg2-binary, and PostgreSQL
-- Alembic migrations
-- Pydantic and pydantic-settings
-- python-jose, passlib, and bcrypt for JWT authentication and password hashing
-- python-dotenv, WebSockets, httpx, and OSRM route-distance integration
+| Component | Platform / service | Configuration point |
+|---|---|---|
+| Backend API | FastAPI Cloud | FastAPI Cloud environment variables; runtime pinned in `backend/.python-version`; entry point is `app.main:app`. |
+| Admin web portal | Railway | Railway service variables and public HTTPS domain. |
+| Driver app | Expo Application Services (EAS) | Driver app’s EAS environment and build profile. |
+| Commuter app | Expo Application Services (EAS) | Commuter app’s EAS environment and build profile. |
+| PostgreSQL database | Supabase | Supabase connection string is supplied to the backend as `DATABASE_URL`. |
+| Database backup | GitHub Actions and private repository | Scheduled workflow creates and encrypts database backup artifacts with age. |
 
-Exact versions are in [backend/requirements.txt](backend/requirements.txt).
+The deployed FastAPI Cloud API base URL is `https://backend-058249b5.fastapicloud.dev`. The Railway web origin must be allowed by backend CORS and configured as `WEB_APP_URL` where email links require it.
 
-### Admin web app
+## Client configuration
 
-- React 19, React Router, and Vite
-- Tailwind CSS, PostCSS, and Autoprefixer
-- Axios, Leaflet, React Leaflet, Lucide React, and Recharts
-- ESLint
+Each client project has an `.env.example` file. For workstation configuration, copy the template to `.env` in that same project directory. For deployed services, configure values in Railway or the matching EAS environment instead.
 
-Exact versions are locked in [web_ui/web/package-lock.json](web_ui/web/package-lock.json). Use `lucide-react@1.38.0` for compatibility.
+| Variable | Component | Purpose and exposure |
+|---|---|---|
+| `VITE_API_BASE_URL` | Admin web portal | FastAPI API base URL; included in the built client. |
+| `VITE_MAPBOX_ACCESS_TOKEN` | Admin web portal | Public Mapbox browser token; included in the built client. |
+| `VITE_ANDROID_INSTALL_URL` | Admin web portal | Public Android installation link displayed on the landing page. |
+| `VITE_IOS_INSTALL_URL` | Admin web portal | Public iOS installation link displayed on the landing page. |
+| `EXPO_PUBLIC_API_URL` | Driver and Commuter apps | FastAPI API base URL; included in the app bundle. |
+| `EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN` | Driver and Commuter apps | Public Mapbox native-map token; included in the app bundle. |
 
-### Mobile apps
+`VITE_*` and `EXPO_PUBLIC_*` values are visible to users. Never put database credentials, `SECRET_KEY`, SMTP credentials, UniSMS credentials, or other secrets in them. A physical device must be configured with an API address it can reach; a device’s `localhost` refers to the device itself.
 
-- Expo 57, React Native 0.86, and React 19
-- Expo Router, Expo Location, and Expo Secure Store
-- React Native Gesture Handler, Reanimated, Safe Area Context, and Screens
-- TypeScript and Axios
+## Backend configuration
 
-## Prerequisites
+For workstation configuration, use `backend/.env.example` as the template for `backend/.env`. For the deployed API, set these values in FastAPI Cloud’s environment configuration.
 
-Install Git, Python 3.11+, Node.js 20 LTS+ (includes npm), and PostgreSQL 14+. For device testing, install Expo Go or set up an Android/iOS simulator.
+| Variable(s) | Purpose | Secret? |
+|---|---|---|
+| `DATABASE_URL` | Supabase PostgreSQL connection string. | Yes |
+| `SECRET_KEY` | Authentication token signing key. | Yes |
+| `APP_NAME`, `DEBUG` | API display name and debug setting. | No; set `DEBUG=False` for deployment. |
+| `ALLOWED_ORIGINS` | Browser origins permitted by CORS; include the Railway web origin. | No |
+| `WEB_APP_URL` | Admin web origin used in email links. | No |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_USE_TLS` | Email delivery configuration. | `SMTP_PASSWORD` is secret. |
+| `UNISMS_SECRET_KEY`, `UNISMS_SENDER_ID` | UniSMS OTP delivery configuration. | `UNISMS_SECRET_KEY` is secret. |
+| `MAPBOX_DIRECTIONS_ACCESS_TOKEN` | Backend-only Mapbox Directions access. | Yes |
+| `ETA_MODEL_PATH` | Optional path to a trained ETA model artifact. | No |
+| `OSRM_API_URL` | Optional routing service URL. | No |
 
-## First-time setup
+Create the initial administrator by setting `SEED_ADMIN_USERNAME`, `SEED_ADMIN_PASSWORD`, and `SEED_ADMIN_EMAIL`, then running `python -m seed.seed_admin` from `backend/`. The initial account must change its password at first sign-in. Apply schema changes with `python -m alembic upgrade head`; the Deployment Guide contains the complete migration and seed procedure.
 
-### 1. Clone
+The approved pilot routes are **Albuera, Montebello, Puertobello, Sabang Bao, and Valencia**. After applying migrations, run `python -m seed.seed_routes` from `backend/`; this seed script is sufficient for route provisioning. It uses the configured-name terminal if present, otherwise the first existing terminal, and creates the configured terminal only if the terminal table is empty. It creates missing destination and route records, enables the five routes, preserves existing coordinates and distances, and sets Montebello geometry to the supplied observed-trip GeoJSON LineString. The script is safe to rerun. The provided LineString endpoint differs from the configured Montebello destination coordinate; the script retains both supplied values. See the Deployment Guide for the procedure.
 
-```bash
-git clone <repository-url>
-cd Ormoc-Transport-App
-```
+## Technology and dependency configuration
 
-### 2. Backend, virtual environment, and database
+| Component | Main technologies |
+|---|---|
+| Backend | Python, FastAPI, SQLAlchemy, Alembic, PostgreSQL |
+| Admin web | React 19, React Router 7, Vite 8, Tailwind CSS |
+| Driver and Commuter apps | Expo SDK 57, React Native 0.86.2, React 19.2.3, Expo Router, native Mapbox Maps |
+| ETA utilities | Python model training and inference utilities |
 
-```bash
-cd backend
-python3 -m venv .venv
+- Backend dependencies: [backend/requirements.txt](backend/requirements.txt)
+- ETA training and optional model-serving dependencies: [ai_ml/requirements.txt](ai_ml/requirements.txt)
+- Admin web dependency lockfile: [web_ui/web/package-lock.json](web_ui/web/package-lock.json)
+- Driver and Commuter dependency manifests and lockfiles: `mobile/driver-app/` and `mobile/commuter-app/`
 
-# macOS/Linux (bash or zsh)
-source .venv/bin/activate
+`requests` is a direct backend dependency used by SMS, Mapbox Directions, and OSRM services. If a trained ETA artifact is present at `ETA_MODEL_PATH` or the default `ai_ml/models/eta_model.joblib`, the backend needs the packages in `ai_ml/requirements.txt` to load it. If the artifact or its runtime packages are unavailable, ETA uses the distance/speed fallback. See the Deployment Guide for model deployment configuration.
 
-# Windows PowerShell
-.venv\Scripts\Activate.ps1
+The mobile apps use native Mapbox modules and require native development builds; Expo Go does not include those modules. The Installation Guide provides the app-specific development build commands.
 
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
+## Recorded tool versions
 
-Copy the safe environment template, then edit `backend/.env` with your PostgreSQL connection, a secure `SECRET_KEY`, and non-default admin credentials:
+| Tool | Version recorded |
+|---|---|
+| Python | 3.14.10; pinned in `backend/.python-version` and backend dependencies checked on this version. |
+| Node.js | v24.22.2 |
+| npm | 12.2.2 |
+| Expo CLI (Driver app) | 57.0.29 |
+| Expo CLI (Commuter app) | 57.0.17 |
+| EAS CLI | 26.0.0 (linux-x64) |
 
-```bash
-cp .env.example .env
-```
+The pinned backend dependencies have a Python 3.11 minimum (`websockets==17.0.1` sets that floor). The project pins its local and FastAPI Cloud runtime to Python 3.14.10 in `backend/.python-version`; dependency installation and `pip check` were verified on Python 3.14.10, and other Python versions have not been verified. Android native builds require Android Studio and the Android SDK. iOS native builds require macOS and Xcode.
 
-Windows PowerShell:
+The app-specific Expo CLI versions differ because the apps have separate lockfiles: both `package.json` files allow Expo `~57.0.15`, but the Driver lockfile resolves Expo 57.0.28 with `@expo/cli` 57.0.29, while the Commuter lockfile resolves Expo 57.0.15 with `@expo/cli` 57.0.17.
 
-```powershell
-Copy-Item .env.example .env
-```
+## Running checks
 
-Example local database URL:
+There is no backend test suite or test command defined in the repository. The web and mobile apps have no test scripts. Their available lint commands are:
 
-```dotenv
-DATABASE_URL=postgresql+psycopg2://postgres:your-password@localhost:5432/ormoc_transport
-```
+| Project | Command (run from that project directory) |
+|---|---|
+| Admin web portal | `npm run lint` |
+| Driver app | `npm run lint` |
+| Commuter app | `npm run lint` |
 
-Create the database in PostgreSQL, then apply migrations and seed initial data:
+Testing and evaluation documentation: [System Test Cases](System%20Test%20Cases/System%20Test%20Cases.md), [Defect Log and Retesting Evidence (CSV)](Defense%20Docs/Evidence/Testing%20and%20Evaluation/Defect%20Log/Defect%20Log%20and%20Retesting%20Evidence.csv), and [Defect Log and Retesting Evidence (PDF)](Defense%20Docs/Evidence/Testing%20and%20Evaluation/Defect_Log_and_Retesting_Evidence.pdf). There is no separate test-plan or test-results document in the repository.
 
-```bash
-alembic upgrade head
-python -m seed.seed4dmin
-python -m seed.seed_routes
-```
+The backend dependency check was run in a fresh Python 3.14.10 virtual environment: `python -m pip install -r backend/requirements.txt`, followed by `python -m pip check`. The output was `No broken requirements found.`
 
-Run the API:
+## Repository layout
 
-```bash
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
-```
-
-Check <http://localhost:8000/health> and use <http://localhost:8000/docs> for API documentation.
-
-### 3. Admin web app
-
-Open a second terminal:
-
-```bash
-cd web_ui/web
-npm ci
-npm run dev
-```
-
-Vite usually runs at <http://localhost:5173>. It uses `http://localhost:8000` unless `VITE_API_BASE_URL` is configured in `web_ui/.env`.
-
-```bash
-npm run build
-npm run lint
-```
-
-### 4. Driver mobile app
-
-```bash
-cd mobile/driver-app
-npm ci
-npm start
-```
-
-Use the Expo controls to launch Android, iOS, web, or scan the QR code with Expo Go. A physical device must use your computer's LAN IP for the API instead of `localhost`.
-
-### 5. Commuter mobile app
-
-```bash
-cd mobile/commuter-app
-npm ci
-npm start
-```
-
-## Common commands
-
-| Area | Command | Purpose |
-| --- | --- | --- |
-| Backend | `alembic upgrade head` | Apply migrations |
-| Backend | `python -m seed.seed4dmin` | Create initial admin |
-| Backend | `python -m seed.seed_routes` | Seed terminal and pilot routes |
-| Backend | `uvicorn app.main:app --reload` | Run API |
-| Web | `npm run dev` | Run admin app |
-| Web | `npm run build` | Production build |
-| Driver | `npm start` | Run Expo |
-| Driver | `npx tsc --noEmit` | Type-check |
-
-## Security and configuration
-
-- Never commit `backend/.env`, database passwords, or tokens.
-- Change the seed-admin password before deployment.
-- Run `alembic upgrade head` after pulling migrations.
-- Pilot route coordinates and fallback distances in `backend/seed/seed_routes.py` must be verified before production.
+| Directory | Contents |
+|---|---|
+| `backend/` | FastAPI API, models, schemas, routers, Alembic migrations, and seed scripts |
+| `web_ui/web/` | System Administrator React/Vite portal |
+| `mobile/driver-app/` | Driver Expo/React Native app |
+| `mobile/commuter-app/` | Commuter Expo/React Native app |
+| `ai_ml/` | ETA model requirements, training, and inference utilities |
+| `Defense Docs/` | User manuals, installation/deployment guides, and defense evidence |

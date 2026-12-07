@@ -6,9 +6,11 @@
 
 ## Defect Log
 
+This Markdown narrative contains the detailed entries for BUG-001 and BUG-002. The complete BUG-001–BUG-005 register is maintained in the CSV and PDF under `Defense Docs/Evidence/Testing and Evaluation/Defect Log/`.
+
 | Field | Details |
 |---|---|
-| Defect ID | BUG-002 |
+| Defect ID | BUG-001 |
 | Title | Driver passenger queue count does not update after a commuter joins the terminal queue |
 | Module | Commuter passenger queue / Driver Home |
 | Date observed | Not recorded; reported as an issue encountered earlier |
@@ -43,7 +45,7 @@ The Commuter app showed a successful queue confirmation, while the Driver Home s
 
 - **Evidence A — Driver Home:** screenshot shows “Passengers on queue” = 0.
 - **Evidence B — Commuter confirmation:** screenshot shows “Hooray! You are now in the passengers’ queue.”
-- These two screenshots were supplied in the project conversation. Their image files have not been added to this repository, so embed or copy them into the evidence folder before submitting a standalone PDF of this document.
+- The two screenshots were supplied in the project conversation but are not present in the repository evidence folder.
 
 ### Suspected area (not confirmed)
 
@@ -60,11 +62,11 @@ The mismatch may involve queue-session persistence, route/terminal matching, the
 | Retest result | Not run |
 | Retest evidence | Pending — capture both the successful Commuter queue confirmation and the updated Driver count after the fix. |
 
-## Defect BUG-003 — Commuter live-map API request blocked
+## Defect BUG-002 — Commuter live-map API request blocked
 
 | Field | Details |
 |---|---|
-| Defect ID | BUG-003 |
+| Defect ID | BUG-002 |
 | Title | Commuter live map cannot fetch data because the request targets `127.0.0.1` over cleartext HTTP |
 | Module | Commuter Mobile App / live map / API configuration |
 | Date observed | Not recorded; reported with screenshot |
@@ -97,7 +99,7 @@ The map and commuter location are visible, but a fetch error appears: `CLEARTEXT
 ### Evidence
 
 - **Evidence C — Commuter live map fetch failure:** screenshot supplied in the project conversation shows the map, current location, and the cleartext request error mentioning `127.0.0.1`.
-- The screenshot file has not been added to this repository. Add it to the testing evidence folder and replace this note with its relative file path before producing the final standalone PDF.
+- The screenshot is saved at `Defense Docs/Evidence/Testing and Evaluation/Defect Log/Screenshots/BUG-002.jpg`.
 
 ### Suspected area (not confirmed)
 
@@ -120,4 +122,4 @@ The app may have been built with an API base URL set to `http://127.0.0.1` or an
 - Before final submission, place the images in a project evidence folder and add their relative paths above.
 - Record the device models, Android versions, app build numbers, backend revision, route/terminal, and approximate time on any retest. Do not include passwords, OTPs, tokens, or private account details.
 - Do not mark the defect closed until the fix is retested and the updated Driver count is evidenced.
-- Do not mark BUG-003 closed until a device build using the corrected backend URL successfully loads live map data and the error no longer appears.
+- Do not mark BUG-002 closed until a device build using the corrected backend URL successfully loads live map data and the error no longer appears.

@@ -1,9 +1,9 @@
-"""
-Run once, during initial deployment, to seed the terminal and the 4 fixed
-pilot routes. Not re-runnable to "update" a route later — routes are
-immutable reference data once seeded, per the finalized design.
+"""Seed the terminal and five approved pilot routes.
 
-Usage: python -m seed.seed_routes
+Safe to run repeatedly: existing terminal, destination, and route records are
+preserved; missing records are inserted and the five pilot routes are enabled.
+
+Usage (from backend/): python -m seed.seed_routes
 """
 import os
 import sys
@@ -19,8 +19,6 @@ from app.services.osrm_service import get_route_distance_km
 
 load_dotenv()
 
-# Terminal coordinates and the 4 pilot destinations — real coordinates
-# should replace these placeholders before running against production.
 TERMINAL_DATA = {
   "terminal_name": "Ormoc City Bus Terminal",
   "min_latitude": 11.004567,
@@ -30,69 +28,452 @@ TERMINAL_DATA = {
   "address": "Ormoc City Bus Terminal, Ormoc City, Leyte",
 }
 
+# Coordinates and fallback road distances are retained from the repository's
+# earlier five-route seed. No Montebello road geometry is present in the repo.
 PILOT_DESTINATIONS = [
   {"name": "Sabang Bao", "latitude": 11.072899, "longitude": 124.538564, "address": "Sabang Bao, Ormoc City, Leyte"},
   {"name": "Puertobello", "latitude": 10.978837, "longitude": 124.533172, "address": "Puertobello, Ormoc City, Leyte"},
   {"name": "Valencia", "latitude": 11.106654, "longitude": 124.577068, "address": "Valencia, Ormoc City, Leyte"},
-  {"name": "Albuera", "latitude": 10.918459, "longitude": 124.694315, "address": "Albuera, Leyte"}, 
+  {"name": "Albuera", "latitude": 10.918459, "longitude": 124.694315, "address": "Albuera, Leyte"},
+  {"name": "Montebello", "latitude": 11.128808, "longitude": 124.585627, "address": "Montebello, Ormoc City, Leyte"},
 ]
 
-# Manual fallback distances (km), used only if OSRM is unreachable —
-# these should be replaced with real measured values if that happens.
 FALLBACK_DISTANCES_KM = {
   "Sabang Bao": 19.68,
   "Puertobello": 11.18,
   "Valencia": 12.69,
   "Albuera": 14.26,
+  "Montebello": 16.29,
+}
+
+# Montebello road geometry supplied from the observed trip trace.
+ROUTE_GEOMETRY_BY_DESTINATION = {
+  "Montebello": {
+    "type": "LineString",
+    "coordinates": [
+      [124.607123, 11.004841],
+      [124.60718, 11.005032],
+      [124.607275, 11.005405],
+      [124.607383, 11.005738],
+      [124.607419, 11.005848],
+      [124.607627, 11.006443],
+      [124.607992, 11.007422],
+      [124.608299, 11.008193],
+      [124.608336, 11.008287],
+      [124.607632, 11.00857],
+      [124.60718, 11.008745],
+      [124.606456, 11.009042],
+      [124.60642, 11.009056],
+      [124.605874, 11.009305],
+      [124.605847, 11.009317],
+      [124.605821, 11.009341],
+      [124.605794, 11.00938],
+      [124.60578, 11.009413],
+      [124.605774, 11.009449],
+      [124.605778, 11.00949],
+      [124.605795, 11.009534],
+      [124.605899, 11.009755],
+      [124.606051, 11.010066],
+      [124.6062, 11.010396],
+      [124.606216, 11.010438],
+      [124.60624, 11.010561],
+      [124.606247, 11.010597],
+      [124.606269, 11.010775],
+      [124.606308, 11.011051],
+      [124.606339, 11.011322],
+      [124.60636, 11.011477],
+      [124.606393, 11.011574],
+      [124.606425, 11.011633],
+      [124.60647, 11.011701],
+      [124.606565, 11.011858],
+      [124.606683, 11.012025],
+      [124.60688, 11.012207],
+      [124.607093, 11.012431],
+      [124.607281, 11.012634],
+      [124.607329, 11.012724],
+      [124.607357, 11.012825],
+      [124.607362, 11.012903],
+      [124.607353, 11.012978],
+      [124.607327, 11.013057],
+      [124.60728, 11.013163],
+      [124.607171, 11.013369],
+      [124.607178, 11.013411],
+      [124.607182, 11.013444],
+      [124.607207, 11.013552],
+      [124.607177, 11.013575],
+      [124.60714, 11.013607],
+      [124.607108, 11.013645],
+      [124.607082, 11.013687],
+      [124.607066, 11.013719],
+      [124.607044, 11.013766],
+      [124.606997, 11.013877],
+      [124.606914, 11.014074],
+      [124.606629, 11.014718],
+      [124.60664, 11.014806],
+      [124.606649, 11.014858],
+      [124.606662, 11.014904],
+      [124.606678, 11.014958],
+      [124.606691, 11.014996],
+      [124.606707, 11.015032],
+      [124.607026, 11.015104],
+      [124.60709, 11.015119],
+      [124.607188, 11.015144],
+      [124.607233, 11.015161],
+      [124.607267, 11.015183],
+      [124.607291, 11.015215],
+      [124.6073, 11.015257],
+      [124.607295, 11.015289],
+      [124.607282, 11.015327],
+      [124.60721, 11.015457],
+      [124.606948, 11.015943],
+      [124.606708, 11.016486],
+      [124.606465, 11.017121],
+      [124.606279, 11.017609],
+      [124.606203, 11.017807],
+      [124.606145, 11.017959],
+      [124.606081, 11.018128],
+      [124.606018, 11.018293],
+      [124.605975, 11.018398],
+      [124.605745, 11.019007],
+      [124.60562, 11.019335],
+      [124.60559, 11.019413],
+      [124.605455, 11.01977],
+      [124.605239, 11.020344],
+      [124.605008, 11.020956],
+      [124.60497, 11.021069],
+      [124.604881, 11.021331],
+      [124.604777, 11.021583],
+      [124.604706, 11.02178],
+      [124.604502, 11.022303],
+      [124.604454, 11.022473],
+      [124.604422, 11.022616],
+      [124.604402, 11.022734],
+      [124.604387, 11.022845],
+      [124.604381, 11.023005],
+      [124.604373, 11.023179],
+      [124.604359, 11.023487],
+      [124.604352, 11.023982],
+      [124.60435, 11.024018],
+      [124.604339, 11.024244],
+      [124.604329, 11.024444],
+      [124.604323, 11.024569],
+      [124.604292, 11.025172],
+      [124.604264, 11.025732],
+      [124.604254, 11.025934],
+      [124.604246, 11.026101],
+      [124.604207, 11.026877],
+      [124.604182, 11.027376],
+      [124.604175, 11.027509],
+      [124.604164, 11.027854],
+      [124.604114, 11.028841],
+      [124.604093, 11.029373],
+      [124.60407, 11.029981],
+      [124.604056, 11.030245],
+      [124.604042, 11.030614],
+      [124.604032, 11.030859],
+      [124.604027, 11.031034],
+      [124.603994, 11.031733],
+      [124.60399, 11.031831],
+      [124.603975, 11.032259],
+      [124.603963, 11.032618],
+      [124.603958, 11.033196],
+      [124.603938, 11.033759],
+      [124.603926, 11.034081],
+      [124.603886, 11.035115],
+      [124.603848, 11.036112],
+      [124.603841, 11.036324],
+      [124.603793, 11.037971],
+      [124.603742, 11.039315],
+      [124.60381, 11.040122],
+      [124.60388, 11.040728],
+      [124.60398, 11.041268],
+      [124.604144, 11.042068],
+      [124.604174, 11.042181],
+      [124.604458, 11.043048],
+      [124.60467, 11.043616],
+      [124.604862, 11.044149],
+      [124.604875, 11.044188],
+      [124.604916, 11.044317],
+      [124.605013, 11.044611],
+      [124.605178, 11.045076],
+      [124.605378, 11.045637],
+      [124.605656, 11.046416],
+      [124.605733, 11.046627],
+      [124.605771, 11.046741],
+      [124.605924, 11.047197],
+      [124.606024, 11.047495],
+      [124.606191, 11.047893],
+      [124.606241, 11.048015],
+      [124.606255, 11.048042],
+      [124.606262, 11.048071],
+      [124.606263, 11.048103],
+      [124.606255, 11.048134],
+      [124.60624, 11.048163],
+      [124.606218, 11.048187],
+      [124.606191, 11.048205],
+      [124.60616, 11.048217],
+      [124.606121, 11.04822],
+      [124.606051, 11.048236],
+      [124.605981, 11.048262],
+      [124.605872, 11.04833],
+      [124.605637, 11.048689],
+      [124.60544, 11.048981],
+      [124.605382, 11.049068],
+      [124.605298, 11.049192],
+      [124.60515, 11.049405],
+      [124.604942, 11.049722],
+      [124.604429, 11.050498],
+      [124.604214, 11.050818],
+      [124.604059, 11.051053],
+      [124.603203, 11.052361],
+      [124.602454, 11.0535],
+      [124.602222, 11.05392],
+      [124.602132, 11.05409],
+      [124.601771, 11.054794],
+      [124.601571, 11.055149],
+      [124.601388, 11.055532],
+      [124.60133, 11.055644],
+      [124.601264, 11.055772],
+      [124.601189, 11.055918],
+      [124.601007, 11.056251],
+      [124.600776, 11.056676],
+      [124.600196, 11.057817],
+      [124.600158, 11.057892],
+      [124.600131, 11.057941],
+      [124.599775, 11.058608],
+      [124.599669, 11.058805],
+      [124.599455, 11.059224],
+      [124.599318, 11.059473],
+      [124.599045, 11.059969],
+      [124.598993, 11.060071],
+      [124.598907, 11.060236],
+      [124.59759, 11.062791],
+      [124.597536, 11.062898],
+      [124.597417, 11.063132],
+      [124.597235, 11.063493],
+      [124.596408, 11.065042],
+      [124.596168, 11.06549],
+      [124.595952, 11.065919],
+      [124.595744, 11.066297],
+      [124.595534, 11.066678],
+      [124.595427, 11.066898],
+      [124.595179, 11.067353],
+      [124.595074, 11.067596],
+      [124.595015, 11.067788],
+      [124.594977, 11.067959],
+      [124.594501, 11.070016],
+      [124.594282, 11.07086],
+      [124.594195, 11.071216],
+      [124.593987, 11.072063],
+      [124.593908, 11.072357],
+      [124.593873, 11.072474],
+      [124.593731, 11.073034],
+      [124.593616, 11.073477],
+      [124.593586, 11.073599],
+      [124.593473, 11.073951],
+      [124.593457, 11.074007],
+      [124.593381, 11.074236],
+      [124.592894, 11.075998],
+      [124.592874, 11.076056],
+      [124.592654, 11.076844],
+      [124.592233, 11.078401],
+      [124.591902, 11.079666],
+      [124.591641, 11.080646],
+      [124.591529, 11.081064],
+      [124.591088, 11.082663],
+      [124.590959, 11.083233],
+      [124.590196, 11.086001],
+      [124.589833, 11.087316],
+      [124.589731, 11.087711],
+      [124.589705, 11.087813],
+      [124.589538, 11.088461],
+      [124.589484, 11.08867],
+      [124.589195, 11.089789],
+      [124.589011, 11.090503],
+      [124.588833, 11.09128],
+      [124.58878, 11.091508],
+      [124.58864, 11.092145],
+      [124.588591, 11.092523],
+      [124.58856, 11.092883],
+      [124.588584, 11.094226],
+      [124.588523, 11.094453],
+      [124.588338, 11.094844],
+      [124.587857, 11.095862],
+      [124.585704, 11.10045],
+      [124.585695, 11.100467],
+      [124.585598, 11.100649],
+      [124.585516, 11.100791],
+      [124.585368, 11.100981],
+      [124.585249, 11.101086],
+      [124.585049, 11.10124],
+      [124.584684, 11.101493],
+      [124.579509, 11.105089],
+      [124.579042, 11.105417],
+      [124.57862, 11.105713],
+      [124.578286, 11.105947],
+      [124.578133, 11.106054],
+      [124.577711, 11.10635],
+      [124.577151, 11.106743],
+      [124.577024, 11.106831],
+      [124.576478, 11.107204],
+      [124.575799, 11.107668],
+      [124.57346, 11.109263],
+      [124.573221, 11.109566],
+      [124.573146, 11.109832],
+      [124.57308, 11.110124],
+      [124.573039, 11.110352],
+      [124.573019, 11.110664],
+      [124.57463, 11.114638],
+      [124.574751, 11.114763],
+      [124.574881, 11.114866],
+      [124.575667, 11.115397],
+      [124.576613, 11.116035],
+      [124.580394, 11.118587],
+      [124.581855, 11.119572],
+      [124.585707, 11.122226],
+      [124.586464, 11.122696],
+      [124.586831, 11.122925],
+      [124.586905, 11.122974],
+      [124.587124, 11.123121],
+      [124.58724, 11.123202],
+      [124.58729, 11.123284],
+      [124.58733, 11.123409],
+      [124.587367, 11.124064],
+      [124.587428, 11.124591],
+      [124.587401, 11.124927],
+      [124.587332, 11.125153],
+      [124.587205, 11.125407],
+      [124.585474, 11.127707],
+      [124.584804, 11.128641],
+      [124.584365, 11.129252],
+      [124.583485, 11.130479],
+      [124.583354, 11.130662],
+      [124.579877, 11.135508],
+      [124.57957, 11.135885],
+      [124.579338, 11.136079],
+      [124.577917, 11.136786],
+      [124.575025, 11.138225],
+      [124.574755, 11.138379],
+      [124.574469, 11.13863],
+      [124.574317, 11.138872],
+      [124.574072, 11.139337],
+      [124.573914, 11.139637],
+      [124.573888, 11.139684],
+      [124.573844, 11.139764],
+      [124.573725, 11.139881],
+      [124.573546, 11.139993],
+      [124.572022, 11.140556],
+      [124.570918, 11.140964],
+      [124.570302, 11.141204],
+      [124.570225, 11.141234],
+      [124.569867, 11.141474],
+      [124.566381, 11.145751],
+      [124.566319, 11.145828],
+      [124.566085, 11.146115],
+      [124.565781, 11.146559],
+      [124.565572, 11.146931],
+      [124.565437, 11.147237],
+      [124.565374, 11.147456],
+      [124.565366, 11.147481],
+      [124.565185, 11.148335],
+      [124.564927, 11.149262],
+      [124.564632, 11.150076],
+      [124.564549, 11.150394],
+      [124.564496, 11.150601],
+      [124.564115, 11.152363],
+      [124.564094, 11.152507],
+      [124.563949, 11.153145],
+      [124.563633, 11.154631],
+      [124.563489, 11.155312],
+      [124.563401, 11.155708],
+      [124.5632, 11.156622],
+      [124.563177, 11.156725],
+      [124.563103, 11.157084],
+      [124.56303, 11.157439],
+      [124.562855, 11.158185],
+      [124.562803, 11.158395],
+      [124.562774, 11.158491],
+      [124.562739, 11.158565],
+      [124.562646, 11.158722],
+      [124.562348, 11.159238],
+      [124.562179, 11.1595],
+      [124.56188, 11.159965],
+    ],
+  },
 }
 
 
 def seed_routes():
   db = SessionLocal()
   try:
-    existing_terminal = db.query(Terminal).first()
-    if existing_terminal:
-      print("A terminal already exists — routes appear to already be seeded. Skipping.")
-      return
-
-    terminal = Terminal(**TERMINAL_DATA)
-    db.add(terminal)
-    db.flush()  # get terminal_id before creating routes that reference it
-    print(f"Created terminal: {terminal.terminal_name} (terminal_id={terminal.terminal_id})")
-
-    for destination_index, dest_data in enumerate(PILOT_DESTINATIONS, start=1):
-      destination = Destination(**dest_data)
-      db.add(destination)
+    terminal = db.query(Terminal).filter(
+      Terminal.terminal_name == TERMINAL_DATA["terminal_name"]
+    ).first()
+    if terminal is None:
+      terminal = db.query(Terminal).first()
+    if terminal is None:
+      terminal = Terminal(**TERMINAL_DATA)
+      db.add(terminal)
       db.flush()
+      print(f"Created terminal: {terminal.terminal_name} (terminal_id={terminal.terminal_id})")
+    else:
+      print(f"Using existing terminal: {terminal.terminal_name} (terminal_id={terminal.terminal_id})")
 
-      distance = get_route_distance_km(
-        terminal.min_latitude, terminal.min_longitude,
-        destination.latitude, destination.longitude,
-      )
+    created_destinations = 0
+    created_routes = 0
+    for dest_data in PILOT_DESTINATIONS:
+      destination = db.query(Destination).filter(
+        Destination.name == dest_data["name"]
+      ).first()
+      if destination is None:
+        destination = Destination(**dest_data)
+        db.add(destination)
+        db.flush()
+        created_destinations += 1
 
-      used_fallback = False
-      if distance is None:
-        distance = FALLBACK_DISTANCES_KM.get(dest_data["name"])
-        used_fallback = True
+      route = db.query(Route).filter(
+        Route.origin_id == terminal.terminal_id,
+        Route.destination_id == destination.destination_id,
+      ).first()
+      if route is None:
+        distance = get_route_distance_km(
+          float(terminal.min_latitude), float(terminal.min_longitude),
+          float(destination.latitude), float(destination.longitude),
+        )
+        used_fallback = distance is None
+        if used_fallback:
+          distance = FALLBACK_DISTANCES_KM[dest_data["name"]]
 
-      route = Route(
-        origin_id=terminal.terminal_id,
-        destination_id=destination.destination_id,
-        # Queue prefixes are independent public route codes. They currently
-        # start at 001 for a fresh seed and can be reassigned without changing
-        # route/destination primary keys or historical foreign keys.
-        queue_prefix=f"{destination_index:03d}",
-        distance=distance,
-      )
-      db.add(route)
+        route = Route(
+          origin_id=terminal.terminal_id,
+          destination_id=destination.destination_id,
+          distance=distance,
+          route_geometry=ROUTE_GEOMETRY_BY_DESTINATION.get(dest_data["name"]),
+          is_active=True,
+        )
+        db.add(route)
+        created_routes += 1
+        source = "fallback value" if used_fallback else "OSRM"
+        print(f"Created route to {dest_data['name']}: {distance} km (via {source})")
+      elif not route.is_active:
+        route.is_active = True
+        print(f"Enabled existing pilot route to {dest_data['name']}")
+      else:
+        print(f"Existing pilot route preserved: {dest_data['name']}")
 
-      source = "fallback value" if used_fallback else "OSRM"
-      print(f"  Route to {dest_data['name']}: {distance} km (via {source})")
+      supplied_geometry = ROUTE_GEOMETRY_BY_DESTINATION.get(dest_data["name"])
+      if supplied_geometry is not None and route.route_geometry != supplied_geometry:
+        route.route_geometry = supplied_geometry
+        print(f"Set seeded route geometry for {dest_data['name']}")
 
     db.commit()
-    print()
-    print(f"Seeded 1 terminal, {len(PILOT_DESTINATIONS)} destinations, {len(PILOT_DESTINATIONS)} routes.")
-
+    print(
+      f"Seed complete. Added {created_destinations} destination(s) and "
+      f"{created_routes} route(s); all {len(PILOT_DESTINATIONS)} pilot routes are active."
+    )
+  except Exception:
+    db.rollback()
+    raise
   finally:
     db.close()
 

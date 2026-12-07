@@ -1588,7 +1588,14 @@ FR-60                  The model shall be trained on historical          Histori
                        shall refuse fewer than 30 distinct trips or
                        200 snapshots, and shall use only real data;
                        fabricated or synthetic rows shall not be
-                       used to claim accuracy.
+                       used to claim accuracy. After held-out
+                       evaluation, the training script shall refit the
+                       estimator on all eligible snapshots and save a
+                       serialized model bundle to
+                       ai_ml/models/eta_model.joblib by default. The
+                       output path may be overridden when invoking the
+                       script. The artifact is produced only when the
+                       minimum data checks pass and training completes.
          ID                            Description                              Rationale            Priority        Acceptance Criteria
 FR-61                  The ETA service shall take the current GPS        The inputs describe         High       Each ETA response contains an
                        location, current vehicle speed, route, and       where the vehicle is and               arrival estimate, a predicted
@@ -1625,14 +1632,12 @@ FR-64                  The system shall show the ETA as               A wrong ET
                        route-geometry match, or usable speed is                                              unavailable instead of a value.
                        missing or stale, and shall not invent an
                        ETA.
-FR-65                  The system shall evaluate the model’s        Model accuracy must be        Medium     MAE, RMSE, and MAPE are
-                       accuracy against actual arrival times using measured, not assumed.                    reported for held-out completed
-                       Mean Absolute Error (MAE), Root Mean                                                  trips and compared with the
-                       Squared Error (RMSE), and Mean Absolute                                               baseline.
-                       Percentage Error (MAPE) on held-out trips,
-                       and shall compare the held-out error with
-                       the distance/speed baseline before a trained
-                       artifact is enabled.
+FR-65                  The training script shall report validation    Model accuracy must be        Medium     Validation Mean Absolute Error
+                       Mean Absolute Error (MAE) and median         measured, not assumed.                    (MAE) and median absolute error
+                       absolute error in minutes on held-out trips                                              are reported in minutes for
+                       grouped by trip. The evaluation shall keep                                               held-out trips grouped by trip.
+                       each trip wholly within either the training
+                       or validation partition.
 FR-66                  Exported training data                        Trip traces are sensitive    Medium     The export holds no personal
                        (data/trips_export.csv) shall be generated    location history (RA                    identifiers and is absent from
                        only from completed trips and persisted       10173).                                 version control.
@@ -2003,8 +2008,8 @@ SRS-NFR-ACC-TRIP-001,                     route-trip record, and trip distance a
 SRS-NFR-ACC-TRIP-002                      from accepted GPS measurements and marked unavailable or
                                           incomplete when samples are insufficient; unavailable values
                                           shall be kept distinct from zero.
-NFR-ACC-03               Accuracy         The system shall generate ETA estimates using the trained AI         Evaluated via MAE, RMSE,
-SRS-NFR-ACC-ETA-001                       regression model (HistGradientBoostingRegressor) built on            and MAPE (see Section 10.4)
+NFR-ACC-03               Accuracy         The system shall generate ETA estimates using the trained AI         Evaluated via validation MAE
+SRS-NFR-ACC-ETA-001                       regression model (HistGradientBoostingRegressor) built on            and median absolute error
                                           historical trip data when a compatible, validated artifact is
                                           configured, shall label the distance/speed baseline as an estimate
                                           until a trained model is deployed and validated on held-out data,
@@ -2507,12 +2512,12 @@ multicab trips and commuting actually happen on the ground.
 10.4 GPS Tracking and ETA Testing
       Live field trials along the five routes confirm GPS transmission accuracy and update
 frequency, stale-fix handling, route geometry, and terminal geofence boundaries on the target
-devices. The accuracy of the HistGradientBoostingRegressor ETA model is evaluated using Mean
-Absolute Error (MAE), Root Mean Squared Error (RMSE), and Mean Absolute Percentage Error
-(MAPE) against actual arrival times on held-out trips, and the held-out error is compared with the
-distance/speed baseline before a trained artifact is enabled. Training requires at least 30 distinct
-completed trips and 200 GPS snapshots, and validation keeps trips grouped so that the same trip
-never appears in both training and validation.
+      devices. The training script evaluates the HistGradientBoostingRegressor using validation
+Mean Absolute Error (MAE) and median absolute error in minutes on held-out trips. Trips are kept
+grouped so that the same trip never appears in both training and validation. Training requires at
+least 30 distinct completed trips and 200 valid GPS snapshots; after held-out evaluation, the
+estimator is refit on all eligible snapshots and saved as a model bundle. The script does not report
+RMSE or MAPE or compare the held-out error with the distance/speed baseline.
 
 
 10.5 Security Testing
@@ -2670,11 +2675,13 @@ ST-TRIP-00   FR-34     Prevent conflicting or        While a trip is active, try
 5                      invalid trip starts.          start another; repeat with an     trip is unchanged and no duplicate active trip          Run
                                                      inactive route and an             is created.
                                                      unavailable vehicle.
-ST-TRIP-00   FR-24,    GPS samples during an         Start a trip; keep the app        Fresh fixes are stored against the active        P1     Not
-6            FR-25,    active trip and ownership     foregrounded and moving;          owned trip about every five seconds when                Run
-             FR-26     enforcement.                  inspect samples; attempt a        available. Unauthorized and completed-trip
-                                                     sample for another Driver’s       writes are rejected.
-                                                     trip and after completion.
+ST-TRIP-00   FR-24,    GPS samples during an         Start a trip; keep the app        Successfully uploaded fresh fixes are stored   P1     Not
+6            FR-25,    active trip and ownership     foregrounded and moving;          against the active owned trip. Uploads are              Run
+             FR-26     enforcement.                  inspect samples; attempt a        attempted about every five seconds when the
+                                                     sample for another Driver’s       app is foregrounded and a fresh fix is
+                                                     trip and after completion.        available. Failed uploads are not queued for
+                                                                                       later retry. Unauthorized and completed-trip
+                                                                                       writes are rejected.
 ST-TRIP-00   FR-36,    Complete a trip and inspect End the trip; open Trip Logs        Completion, arrival time, duration, and          P1     Not
 7            FR-38     trip history.               and its detail overlay.             available measurements are saved; ordered               Run
                                                                                        GPS samples draw the path. Missing samples
@@ -2813,20 +2820,26 @@ and non-functional requirements have been correctly implemented. The numeric tar
 Section 6 are acceptance criteria, and measured results are recorded in the test records.
  Criteria            Requirement                           Acceptance Test                               Pass Condition
    ID
-AC-01       FR-24, FR-27, FR-28 – GPS         Start an outgoing trip on a test device at    Samples are uploaded about every five
-            capture & live display            the terminal and keep the trip screen in      seconds and the vehicle appears on the
-                                              the foreground for 10 minutes.                Commuter map within the refresh interval,
-                                                                                            with no missed transmissions while a fresh
-                                                                                            fix is available.
+AC-01       FR-24, FR-27, FR-28 – GPS         Start an outgoing trip on a test device at    While the app is foregrounded, uploads are
+            capture & live display            the terminal and keep the trip screen in      attempted about every five seconds when a
+                                              the foreground for 10 minutes.                fresh fix is available. Successfully received
+                                                                                            pings are stored and the vehicle appears on
+                                                                                            the Commuter map within the refresh interval.
+                                                                                            Failed uploads are not queued for later retry;
+                                                                                            connectivity interruptions may therefore
+                                                                                            leave gaps in trip history.
 AC-02   FR-59, FR-61, FR-63, FR-64 — ETA display
         Start an active trip in the Driver app. Observe the Driver ETA and the Commuter
         live-vehicle ETA with fresh GPS data, then test stale GPS and unavailable geometry.
         Expected: Both clients update when a valid estimate is available; the estimate source
         is identified, and unavailable inputs produce no ETA.
-AC-03       FR-60, FR-65 – ETA accuracy       Compare the model’s ETA with the actual MAE, RMSE, and MAPE are reported for
-                                              arrival times of held-out completed trips the held-out trips and compared with the
-                                              and with the baseline.                    baseline before a trained artifact is
-                                                                                        enabled.
+AC-03       FR-60, FR-65 – ETA accuracy       Run the trainer with eligible real data.   The script reports validation MAE and
+                                              Inspect the held-out trip evaluation and  median absolute error in minutes for
+                                              resulting model bundle.                  held-out trips grouped by trip. When
+                                                                                         the training data checks pass, the
+                                                                                         trainer saves the model bundle to the
+                                                                                         configured output path (by default,
+                                                                                         ai_ml/models/eta_model.joblib).
 AC-04       FR-33, FR-34 – Trip start rules   Try to start an outgoing trip outside the    Each attempt is refused with a reason and
                                               terminal, a trip on an inactive route, and a no trip is created; a returning trip outside
                                               second trip with the same vehicle.           the terminal succeeds.
@@ -3033,10 +3046,11 @@ arrive and be available.
                                                                     67
 APPENDIX E – REPOSITORY
 REQUIREMENT CROSS-REFERENCE
-This appendix lists every requirement in the repository’s Functional Requirements and
-Non-functional Requirements documents and the SRS requirement that realizes it, so that the
-repository baseline can be traced into this document. Requirements without a repository
-counterpart come from the Capstone Document.
+This appendix cross-references requirements in the repository’s Functional Requirements and
+Non-functional Requirements documents with the SRS requirement or section that covers them.
+Repository requirements explicitly listed in E.3 are not implemented in the current code and are
+not claimed as current system behavior. Requirements without a repository counterpart come from
+the Capstone Document.
 
 
 E.1 Functional requirements (SRS-ND)
@@ -3088,6 +3102,14 @@ SRS-ND-DRIVER-FR-004       FR-36            SRS-ND-TRIP-FR-009           FR-26
 SRS-ND-DRIVER-FR-005       FR-38            SRS-ND-TRIP-FR-010           FR-59
 SRS-ND-DRIVER-FR-006       FR-40            SRS-ND-TRIP-FR-011           FR-35
 SRS-ND-DRIVER-FR-007       FR-53
+
+Backup and recovery functional requirements are covered by NFR-REL-06 and Section 9.3:
+
+| Repository ID | SRS reference |
+|---|---|
+| SRS-ND-DATA-FR-006 | NFR-REL-06; Section 9.3 |
+| SRS-ND-DATA-FR-007 | NFR-REL-06; Section 9.3 |
+| SRS-ND-DATA-FR-008 | Section 9.3 |
 
 
 
@@ -3151,6 +3173,25 @@ SRS-NFR-PERF-DRIVER-002   NFR-PERF-04      SRS-NFR-USE-DRIVER-002   NFR-USE-01
 SRS-NFR-PERF-DRIVER-003   NFR-PERF-04      SRS-NFR-USE-DRIVER-003   NFR-USE-02
 SRS-NFR-PERF-QUEUE-001    NFR-PERF-06      SRS-NFR-USE-DRIVER-004   NFR-USE-02
 SRS-NFR-REL-API-001       NFR-REL-01       SRS-NFR-USE-DRIVER-005   NFR-USE-03
+
+Backup and GPS archive non-functional requirements are covered by NFR-REL-06 and Section 9.3:
+
+| Repository ID | SRS reference |
+|---|---|
+| SRS-NFR-REL-BACKUP-001 | NFR-REL-06; Section 9.3 |
+| SRS-NFR-REL-BACKUP-002 | NFR-REL-06; Section 9.3 |
+| SRS-NFR-REL-GPS-ARCHIVE-001 | NFR-REL-06; Section 9.3 |
+| SRS-NFR-REL-GPS-ARCHIVE-002 | NFR-REL-06; Section 9.3 |
+
+E.3 Repository requirements not implemented in the current code
+The following repository requirements are not included as current implemented SRS behavior.
+They remain visible here for disposition and shall not be treated as passed requirements:
+
+| Repository requirement ID | Current status |
+|---|---|
+| SRS-NFR-REL-GPS-001 | Durable local GPS buffering and automatic upload retry are not implemented; failed uploads may leave gaps in trip history. |
+| SRS-NFR-REL-GPS-002 | GPS sample idempotency keys and server-side deduplication for retried samples are not implemented. |
+| SRS-NFR-SEC-AUTH-006 | A limit of three consecutive failed login attempts and its recovery cooldown are not implemented. |
 
 
 
