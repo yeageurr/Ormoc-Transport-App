@@ -6,15 +6,15 @@ This repository contains the Driver and Commuter mobile apps, System Administrat
 
 ## Documentation
 
-- [Installation Guide](Defense%20Docs/Deployment%20and%20Installation%20Guides/Installation%20Guide.md) — end-user app installation and developer workstation setup.
-- [Deployment Guide](Defense%20Docs/Deployment%20and%20Installation%20Guides/Deployment%20Guide.md) — hosting, release configuration, database migrations, EAS builds, and rollback procedures.
-- [System Administrator User Manual](Defense%20Docs/System%20Administrator%20User%20Manual.md)
-- [Driver User Manual](Defense%20Docs/Driver%20User%20Manual.md)
-- [Commuter User Manual](Defense%20Docs/Commuter%20User%20Manual.md)
-- [Current SRS (v12)](ormoctransportapp/SRS_Smart_Public_Transport_Tracking_and_Commuter_Information_System_v12.md)
-- [System Architecture](System%20Architecture.md)
-- [Database Model](Functional%20Requirements/Database%20Model.md) · [Database Matrix](Functional%20Requirements/Database%20Matrix.md) · [ERD](Defense%20Docs/Entity%20Relationship%20Diagram.pdf)
-- [DFD source and diagrams](Defense%20Docs/Evidence/System%20Design%20Diagrams/DFD/DFD%20Diagrams.md) · [UML source and diagrams](Defense%20Docs/Evidence/System%20Design%20Diagrams/UML/UML%20Diagrams.md)
+- [Installation Guide](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/Reference%20Guides/Installation%20Guide.md) — end-user app installation and developer workstation setup.
+- [Deployment Guide](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/Reference%20Guides/Deployment%20Guide.md) — hosting, release configuration, database migrations, EAS builds, and rollback procedures.
+- [System Administrator User Manual](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/Reference%20Guides/System%20Administrator%20User%20Manual.md)
+- [Driver User Manual](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/Reference%20Guides/Driver%20User%20Manual.md)
+- [Commuter User Manual](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/Reference%20Guides/Commuter%20User%20Manual.md)
+- Final defense documents (SRS, test cases, user stories, prototype, and UI files) are kept on the [SystemDocumentation branch](https://github.com/yeageurr/Ormoc-Transport-App/tree/SystemDocumentation).
+- [System Architecture](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/System%20Architecture.md)
+- [Database Model](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Functional%20Requirements/Database%20Model.md) · [Database Matrix](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Functional%20Requirements/Database%20Matrix.md) · [ERD](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/05%20-%20System%20Design%20Documentation/Entity%20Relationship%20Diagram.pdf)
+- [DFD source and diagrams](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/05%20-%20System%20Design%20Documentation/DFD/DFD%20Diagrams.md) · [UML source and diagrams](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/05%20-%20System%20Design%20Documentation/UML/UML%20Diagrams.md)
 
 ## Deployed system configuration
 
@@ -108,7 +108,7 @@ There is no backend test suite or test command defined in the repository. The we
 | Driver app | `npm run lint` |
 | Commuter app | `npm run lint` |
 
-Testing and evaluation documentation: [System Test Cases](System%20Test%20Cases/System%20Test%20Cases.md), [Defect Log and Retesting Evidence (CSV)](Defense%20Docs/Evidence/Testing%20and%20Evaluation/Defect%20Log/Defect%20Log%20and%20Retesting%20Evidence.csv), and [Defect Log and Retesting Evidence (PDF)](Defense%20Docs/Evidence/Testing%20and%20Evaluation/Defect_Log_and_Retesting_Evidence.pdf). There is no separate test-plan or test-results document in the repository.
+Defect log: [CSV](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/06%20%E2%80%93%20Testing%20and%20Evaluation/Defect%20Log%20and%20Retesting%20Evidence.csv) and [PDF](https://github.com/yeageurr/Ormoc-Transport-App/blob/SystemDocumentation/Defense%20Docs/Submitted%20Files/06%20%E2%80%93%20Testing%20and%20Evaluation/Defect_Log_and_Retesting_Evidence.pdf) on the SystemDocumentation branch.
 
 The backend dependency check was run in a fresh Python 3.14.10 virtual environment: `python -m pip install -r backend/requirements.txt`, followed by `python -m pip check`. The output was `No broken requirements found.`
 
@@ -121,4 +121,4 @@ The backend dependency check was run in a fresh Python 3.14.10 virtual environme
 | `mobile/driver-app/` | Driver Expo/React Native app |
 | `mobile/commuter-app/` | Commuter Expo/React Native app |
 | `ai_ml/` | ETA model requirements, training, and inference utilities |
-| `Defense Docs/` | User manuals, installation/deployment guides, and defense evidence |
+| Final defense documents | Final defense documents are kept on the [SystemDocumentation branch](https://github.com/yeageurr/Ormoc-Transport-App/tree/SystemDocumentation). |
