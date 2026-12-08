@@ -141,10 +141,21 @@ def login(credentials: LoginRequest, response: Response, db: Session = Depends(g
   account = matches[0]
 
   expected_role = AccountRole(credentials.portal)
-  # Keep portal mismatch and unavailable accounts indistinguishable, but give
-  # a useful response when this portal's active account exists and its password
-  # alone is wrong.
-  if account.role != expected_role or account.status != AccountStatus.ACTIVE:
+  # Keep portal mismatches and incorrect credentials for suspended drivers
+  # indistinguishable from an unavailable account. Reveal suspension only
+  # after the driver proves ownership with the correct password.
+  if account.role != expected_role:
+    raise invalid_credentials
+
+  if account.status == AccountStatus.SUSPENDED and expected_role == AccountRole.DRIVER:
+    if not verify_password(credentials.password, account.password_hash):
+      raise invalid_credentials
+    raise HTTPException(
+      status_code=status.HTTP_403_FORBIDDEN,
+      detail="Your account has been suspended, please try contacting your system administrator for further assistance",
+    )
+
+  if account.status != AccountStatus.ACTIVE:
     raise invalid_credentials
 
   if not verify_password(credentials.password, account.password_hash):

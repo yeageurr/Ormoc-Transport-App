@@ -285,7 +285,7 @@ async def suspend_driver(
   from app.enums import NotificationType
   await send_targeted_notification(
     db, driver.account_id, NotificationType.SUSPENSION,
-    "Your account has been suspended. Contact an administrator for details.",
+    "Your account has been suspended, please try contacting your system administrator for further assistance",
   )
 
   return {"detail": f"Driver {driver.first_name} {driver.last_name} has been suspended"}

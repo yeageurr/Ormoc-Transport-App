@@ -60,7 +60,7 @@ export default function LoginScreen() {
         } else {
           setError(
             loginError.response?.status === 403 && detail?.toLowerCase().includes('suspended')
-              ? 'Your account has been suspended. Please contact an administrator.'
+              ? 'Your account has been suspended, please try contacting your system administrator for further assistance'
               : detail || 'Unable to sign in. Please try again.',
           );
         }
