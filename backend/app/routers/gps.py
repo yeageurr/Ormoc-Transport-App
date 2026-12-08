@@ -37,6 +37,17 @@ def update_current_location( payload: CurrentLocationPing, db: Session = Depends
       detail = "No vehicle is assigned to this driver"
     )
 
+  if active_trip is None:
+    vehicle_trip = db.query(Trip).filter(
+      Trip.is_complete.is_(False),
+      Trip.vehicle_id == vehicle.vehicle_id,
+    ).first()
+    if vehicle_trip:
+      raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail="This vehicle is currently being used for another driver's active trip",
+      )
+
   location = db.query(DriverLocation).filter(
     DriverLocation.driver_id == driver.user_id
   ).first()

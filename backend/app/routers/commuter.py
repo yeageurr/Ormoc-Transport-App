@@ -175,13 +175,17 @@ def list_public_live_vehicles(db: Session = Depends(get_db)):
   recorded timestamp lets the client show when a position was last updated.
   """
   today = datetime.now(PH).date()
-  locations = (
+  location_rows = (
     db.query(DriverLocation, Vehicle)
     .join(Vehicle, Vehicle.vehicle_id == DriverLocation.vehicle_id)
     .filter(Vehicle.activity_status == VehicleActivityStatus.ON_ROUTE)
     .order_by(DriverLocation.recorded_at.desc())
     .all()
   )
+  latest_location_by_vehicle = {}
+  for location, vehicle in location_rows:
+    latest_location_by_vehicle.setdefault(vehicle.vehicle_id, (location, vehicle))
+  locations = list(latest_location_by_vehicle.values())
   results = []
   now = datetime.now(timezone.utc)
   for location, vehicle in locations:
@@ -194,6 +198,14 @@ def list_public_live_vehicles(db: Session = Depends(get_db)):
       .order_by(Trip.time_departed.desc())
       .first()
     )
+    if active_trip:
+      active_driver_location = db.query(DriverLocation).filter(
+        DriverLocation.vehicle_id == vehicle.vehicle_id,
+        DriverLocation.driver_id == active_trip.driver_id,
+      ).first()
+      if active_driver_location is None:
+        continue
+      location = active_driver_location
     route = active_trip.route if active_trip else None
     eta_minutes = None
     if active_trip and route and route.route_geometry and not active_trip.is_complete:

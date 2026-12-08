@@ -47,11 +47,15 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
     setError("");
   };
 
-  const validate = () => {
+  const validateDriver = () => {
     if (!form.first_name.trim() || !form.last_name.trim()) return "Enter the driver's first and last name.";
     if (!/^\d{11}$/.test(form.contact_number)) return "Phone number must be exactly 11 digits.";
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/.test(form.email.trim())) return "Enter a valid email address.";
     if (!form.license_num.trim() || !form.license_expiry) return "Driver's license number and expiry are required.";
+    return "";
+  };
+
+  const validateVehicle = () => {
     if (form.vehicle_mode === "existing") {
       if (!form.vehicle_id) return "Select an existing vehicle for this driver.";
       return "";
@@ -60,8 +64,8 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
     return "";
   };
 
-  const goToCredentials = () => {
-    const validationError = validate();
+  const goToVehicle = () => {
+    const validationError = validateDriver();
     if (validationError) {
       setError(validationError);
       return;
@@ -72,9 +76,8 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    const validationError = validate();
+    const validationError = validateVehicle();
     if (validationError) {
-      setStep(1);
       setError(validationError);
       return;
     }
@@ -128,8 +131,8 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
           <div className="flex items-center gap-3">
             <UserPlus className="h-5 w-5 text-[#0879ac]" />
             <div>
-              <h2 id="add-driver-title" className="m-0 text-lg font-bold text-[#173b4e]">Add Driver and Vehicle</h2>
-              <p className="mb-0 mt-1 text-xs text-[#718792]">Step {step} of 2 · {step === 1 ? "Driver and vehicle details" : "Account details"}</p>
+              <h2 id="add-driver-title" className="m-0 text-lg font-bold text-[#173b4e]">Add Driver</h2>
+              <p className="mb-0 mt-1 text-xs text-[#718792]">Step {step} of 2 · {step === 1 ? "Driver account details" : "Vehicle details"}</p>
             </div>
           </div>
           <button type="button" onClick={close} disabled={submitting} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-full border-0 bg-[#f2f8fa] text-[#506b77] transition-colors hover:bg-[#eaf7fc] disabled:opacity-50"><X className="h-5 w-5" /></button>
@@ -148,6 +151,14 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
               <label className={labelClass}>License expiry<input className={inputClass} type="date" name="license_expiry" value={form.license_expiry} onChange={updateField} min={new Date().toISOString().slice(0, 10)} required /></label>
             </div>
 
+            <div className="space-y-4 rounded-lg bg-[#f4f9fb] p-4">
+              <div><h3 className="m-0 text-sm font-bold text-[#294a5b]">Account credentials</h3><p className="mb-0 mt-1 text-xs leading-relaxed text-[#647c87]">The driver's phone number is used as their login username and temporary password.</p></div>
+              <label className={labelClass}>Login username<input className={`${inputClass} bg-[#f5f8f9]`} value={form.contact_number} readOnly /></label>
+              <label className={labelClass}>Temporary password<span className="flex rounded-md border border-[#becbd1] bg-[#f5f8f9] focus-within:border-[#168dff]"><input className="w-full min-w-0 bg-transparent px-3 py-2 text-sm text-[#203f4f] outline-none" type={showPassword ? "text" : "password"} value={form.contact_number} readOnly /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="px-3 text-xs font-semibold text-[#0879ac]">{showPassword ? "Hide" : "Show"}</button></span></label>
+              <p className="m-0 text-xs text-[#718792]">The driver must change this password before using the app.</p>
+            </div>
+            <div className="flex justify-end border-t border-[#e1edf1] pt-4"><button type="button" onClick={goToVehicle} className="h-[35px] rounded-md border-0 bg-[#168dff] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#0876db]">Next</button></div>
+          </> : <>
             <div className="space-y-4 rounded-lg border border-[#d7e8ef] p-4">
               <div><h3 className="m-0 text-sm font-bold text-[#294a5b]">Vehicle details</h3><p className="mb-0 mt-1 text-xs text-[#718792]">Create a vehicle for this driver or assign one they are borrowing.</p></div>
               <div className="flex flex-wrap gap-2">
@@ -156,10 +167,10 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
               </div>
               {form.vehicle_mode === "existing" ? (
                 <div className="space-y-2">
-                  <label className={labelClass}>Available vehicle
+                  <label className={labelClass}>Vehicle to assign
                     <select className={inputClass} value={form.vehicle_id} onChange={(event) => setForm((current) => ({ ...current, vehicle_id: event.target.value }))} disabled={isLoadingVehicles || borrowableVehicles.length === 0}>
-                      <option value="">{isLoadingVehicles ? "Loading vehicles…" : borrowableVehicles.length ? "Select a vehicle" : "No vehicles available to borrow"}</option>
-                      {borrowableVehicles.map((vehicle) => <option key={vehicle.vehicle_id} value={vehicle.vehicle_id}>{vehicle.plate_number.toUpperCase()} · {vehicle.vehicle_type} · Owner: {vehicle.owner ? `${vehicle.owner.first_name} ${vehicle.owner.last_name}` : "Unknown"}</option>)}
+                      <option value="">{isLoadingVehicles ? "Loading vehicles…" : borrowableVehicles.length ? "Select a vehicle" : "No vehicles available to assign"}</option>
+                      {borrowableVehicles.map((vehicle) => <option key={vehicle.vehicle_id} value={vehicle.vehicle_id}>{vehicle.plate_number.toUpperCase()} · {vehicle.vehicle_type} · Owner: {vehicle.owner ? `${vehicle.owner.first_name} ${vehicle.owner.last_name}` : "Unknown"} · {vehicle.borrower_ids?.length || 0} assigned borrower(s)</option>)}
                     </select>
                   </label>
                   {vehicleLoadError && <p role="alert" className="m-0 text-xs text-rose-700">{vehicleLoadError}</p>}
@@ -172,15 +183,6 @@ export default function AddUserModal({ isOpen, onClose, onSuccess, onError }) {
                 <label className={labelClass}>Body color<span className="flex h-[38px] items-center gap-3 rounded-md border border-[#becbd1] bg-white px-2"><input className="h-7 w-9 cursor-pointer border-0 bg-transparent p-0" type="color" name="body_color" value={form.body_color} onChange={updateField} /><span className="text-xs text-[#405f6d]">{form.body_color.toUpperCase()}</span></span></label>
                 <label className={`${labelClass} col-span-2 max-sm:col-span-1`}>Vehicle registration expiry<input className={inputClass} type="date" name="registry_expiration" value={form.registry_expiration} onChange={updateField} min={new Date().toISOString().slice(0, 10)} required /></label>
               </div>}
-            </div>
-
-            <div className="flex justify-end border-t border-[#e1edf1] pt-4"><button type="button" onClick={goToCredentials} className="h-[35px] rounded-md border-0 bg-[#168dff] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#0876db]">Next</button></div>
-          </> : <>
-            <div className="space-y-4 rounded-lg bg-[#f4f9fb] p-4">
-              <div><h3 className="m-0 text-sm font-bold text-[#294a5b]">Account details</h3><p className="mb-0 mt-1 text-xs leading-relaxed text-[#647c87]">The driver's phone number is used as their login username and temporary password.</p></div>
-              <label className={labelClass}>Login username<input className={`${inputClass} bg-[#f5f8f9]`} value={form.contact_number} readOnly /></label>
-              <label className={labelClass}>Temporary password<span className="flex rounded-md border border-[#becbd1] bg-[#f5f8f9] focus-within:border-[#168dff]"><input className="w-full min-w-0 bg-transparent px-3 py-2 text-sm text-[#203f4f] outline-none" type={showPassword ? "text" : "password"} value={form.contact_number} readOnly /><button type="button" onClick={() => setShowPassword((visible) => !visible)} className="px-3 text-xs font-semibold text-[#0879ac]">{showPassword ? "Hide" : "Show"}</button></span></label>
-              <p className="m-0 text-xs text-[#718792]">The driver must change this password before using the app.</p>
             </div>
             <div className="flex justify-between border-t border-[#e1edf1] pt-4"><button type="button" onClick={() => { setError(""); setStep(1); }} disabled={submitting} className="h-[35px] rounded-md border-0 bg-[#edf4f7] px-4 text-xs font-semibold text-[#34515f] hover:bg-[#dcecf2] disabled:opacity-50">Back</button><button type="submit" disabled={submitting} className="h-[35px] rounded-md border-0 bg-[#168dff] px-5 text-xs font-semibold text-white transition-colors hover:bg-[#0876db] disabled:cursor-wait disabled:opacity-50">{submitting ? "Creating…" : "Create Driver"}</button></div>
           </>}

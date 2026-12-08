@@ -9,7 +9,7 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.user import User
 from app.models.trip import Trip
-from app.models.vehicle import Vehicle
+from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.user import DriverCreate, DriverAdminResponse, DriverAdminUpdate, UserResponse
 from app.schemas.vehicle import VehicleResponse
 from app.core.security import hash_password
@@ -37,7 +37,11 @@ def list_portal_users(
     db.query(User)
     .join(Account)
     .filter(Account.role == AccountRole.DRIVER)
-    .options(joinedload(User.account), joinedload(User.vehicle), joinedload(User.borrowed_vehicle))
+    .options(
+      joinedload(User.account),
+      joinedload(User.vehicle).joinedload(Vehicle.borrower_assignments),
+      joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
+    )
     .order_by(Account.created_on.desc())
     .all()
   )
@@ -154,8 +158,6 @@ def create_driver(
     borrowed_vehicle = db.query(Vehicle).filter(Vehicle.vehicle_id == payload.vehicle_id).with_for_update().first()
     if borrowed_vehicle is None:
       raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected vehicle not found")
-    if borrowed_vehicle.borrower_id is not None:
-      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Selected vehicle is already borrowed")
     if borrowed_vehicle.owner.account.status != AccountStatus.ACTIVE:
       raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Vehicle owner account is not active")
     if borrowed_vehicle.activity_status != VehicleActivityStatus.ACTIVE:
@@ -200,7 +202,9 @@ def create_driver(
     )
     db.add(created_vehicle)
   elif borrowed_vehicle is not None:
-    borrowed_vehicle.borrower_id = driver.user_id
+    borrowed_vehicle.borrower_assignments.append(
+      VehicleBorrowerAssignment(borrower=driver)
+    )
   db.commit()
   db.refresh(driver)
 
@@ -241,7 +245,11 @@ def list_drivers(
     db.query(User)
     .join(Account)
     .filter(Account.role == AccountRole.DRIVER)
-    .options(joinedload(User.account), joinedload(User.vehicle), joinedload(User.borrowed_vehicle))
+    .options(
+      joinedload(User.account),
+      joinedload(User.vehicle).joinedload(Vehicle.borrower_assignments),
+      joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
+    )
     .all()
   )
   return [
@@ -329,10 +337,14 @@ def admin_update_driver(
   db: Session = Depends(get_db),
   admin: Account = Depends(require_role(AccountRole.ADMIN)),
 ):
-  """Update a driver's personal/regulatory details and assigned vehicle details."""
+  """Update driver account/profile details without changing any vehicle record."""
   driver = (
     db.query(User)
-    .options(joinedload(User.account), joinedload(User.vehicle), joinedload(User.borrowed_vehicle))
+    .options(
+      joinedload(User.account),
+      joinedload(User.vehicle).joinedload(Vehicle.borrower_assignments),
+      joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
+    )
     .filter(User.user_id == user_id)
     .first()
   )
@@ -345,7 +357,6 @@ def admin_update_driver(
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Provide at least one field to update")
 
   changed_fields = []
-  vehicle_changed_fields = []
 
   if "contact_number" in update_data and update_data["contact_number"] != driver.contact_number:
     phone = update_data["contact_number"]
@@ -397,47 +408,7 @@ def admin_update_driver(
     driver.license_expiry = update_data["license_expiry"]
     changed_fields.append("driver license expiry")
 
-  if "vehicle_plate_number" in update_data:
-    vehicle = driver.active_vehicle
-    if vehicle is None:
-      raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This driver has no active vehicle assigned")
-
-    plate_number = update_data["vehicle_plate_number"]
-    if plate_number != vehicle.plate_number:
-      existing_vehicle = db.query(Vehicle).filter(
-        func.upper(Vehicle.plate_number) == plate_number,
-        Vehicle.vehicle_id != vehicle.vehicle_id,
-      ).first()
-      if existing_vehicle:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Plate number already registered")
-      vehicle.plate_number = plate_number
-      vehicle_changed_fields.append("plate number")
-
-  vehicle_fields = {
-    "vehicle_body_number": "body_number",
-    "vehicle_body_color": "body_color",
-    "vehicle_registry_expiration": "registry_expiration",
-    "vehicle_condition": "condition",
-    "vehicle_is_registered": "is_registered",
-  }
-  if any(field in update_data for field in vehicle_fields):
-    vehicle = driver.active_vehicle
-    if vehicle is None:
-      raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This driver has no active vehicle assigned")
-    if "vehicle_body_number" in update_data:
-      body_number = update_data["vehicle_body_number"]
-      duplicate = db.query(Vehicle).filter(
-        Vehicle.body_number == body_number,
-        Vehicle.vehicle_id != vehicle.vehicle_id,
-      ).first()
-      if duplicate:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Vehicle body number already registered")
-    for request_field, model_field in vehicle_fields.items():
-      if request_field in update_data and update_data[request_field] != getattr(vehicle, model_field):
-        setattr(vehicle, model_field, update_data[request_field])
-        vehicle_changed_fields.append(model_field.replace("_", " "))
-
-  if changed_fields or vehicle_changed_fields:
+  if changed_fields:
     db.commit()
     db.refresh(driver)
 
@@ -449,15 +420,6 @@ def admin_update_driver(
       f"Admin updated {', '.join(changed_fields)} for {driver.first_name} {driver.last_name}",
     )
     notify_driver_profile_updated((*previous_emails, driver.email, driver.account.email), request)
-
-  if vehicle_changed_fields and driver.active_vehicle:
-    from app.services.audit_service import log_action
-    from app.enums import AuditAction
-    log_action(
-      db, admin.account_id, AuditAction.UPDATE, "vehicles", driver.active_vehicle.vehicle_id,
-      f"Admin updated {', '.join(vehicle_changed_fields)} for vehicle {driver.active_vehicle.plate_number}",
-      context={"driver_user_id": driver.user_id},
-    )
 
   response = _admin_driver_response(driver)
   response["vehicle_plate_number"] = driver.active_vehicle.plate_number.upper() if driver.active_vehicle else None

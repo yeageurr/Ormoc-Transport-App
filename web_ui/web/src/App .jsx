@@ -10,6 +10,7 @@ import ResetPassword from "./pages/auth/ResetPassword";
 import Users from "./pages/admin/Users"
 import AuditLogs from "./pages/admin/AuditLogs";
 import AdminAccount from "./pages/admin/AdminAccount";
+import Vehicles from "./pages/admin/Vehicles";
 import LandingPage from "./pages/public/LandingPage";
 
 
@@ -31,6 +32,7 @@ function App() {
             }
           >
             <Route path="/users" element={<Users />} />
+            <Route path="/vehicles" element={<Vehicles />} />
             <Route path="/audit-logs" element={<AuditLogs />} />
             <Route path="/account" element={<AdminAccount />} />
           </Route>

@@ -24,7 +24,7 @@ export const getBorrowableVehicles = async () => {
   return response.data;
 };
 
-// Admin: edit driver personal/license details and assigned vehicle information.
+// Admin: edit driver account/profile details only. Vehicle changes use vehiclesAPI.
 export const updateDriver = async (userId, payload) => {
   const response = await axiosClient.patch(`/accounts/drivers/${userId}`, payload);
   return response.data;

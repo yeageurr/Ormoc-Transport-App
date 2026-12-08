@@ -8,6 +8,7 @@ from app.database import Base
 if TYPE_CHECKING:
   from app.models.account import Account
   from app.models.vehicle import Vehicle
+  from app.models.vehicle import VehicleBorrowerAssignment
   from app.models.trip import Trip
 
 
@@ -33,16 +34,16 @@ class User(Base):
   vehicle: Mapped["Vehicle"] = relationship(
     back_populates="owner", foreign_keys="Vehicle.owner_id", uselist=False
   )
-  borrowed_vehicle: Mapped["Vehicle | None"] = relationship(
-    back_populates="borrower", foreign_keys="Vehicle.borrower_id", uselist=False
+  borrower_assignments: Mapped[list["VehicleBorrowerAssignment"]] = relationship(
+    back_populates="borrower", cascade="all"
   )
   direct_trips: Mapped[list["Trip"]] = relationship(back_populates="driver", foreign_keys="Trip.driver_id")
 
   @property
   def active_vehicle(self):
-    """Return this driver's current vehicle, respecting any active borrower."""
-    if self.borrowed_vehicle is not None:
-      return self.borrowed_vehicle
-    if self.vehicle is not None and self.vehicle.borrower_id is None:
+    """Return this driver's borrowed assignment first, or an unborrowed owned vehicle."""
+    if self.borrower_assignments:
+      return self.borrower_assignments[0].vehicle
+    if self.vehicle is not None and not self.vehicle.borrower_assignments:
       return self.vehicle
     return None

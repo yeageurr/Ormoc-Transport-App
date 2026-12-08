@@ -4,13 +4,12 @@ import hmac
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import and_, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models.account import Account
 from app.models.user import User
-from app.models.vehicle import Vehicle
+from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.user import EmailOtpVerify, UserResponse, UserUpdate, UserUpdateResponse
 from app.core.permissions import get_current_account, require_role
 from app.core.security import verify_password
@@ -25,24 +24,24 @@ router = APIRouter()
 
 @router.get("/me", response_model=UserResponse)
 def get_my_profile(db: Session = Depends(get_db), current_account: Account = Depends(get_current_account), ):
-  profile_row = (
-    db.query(User, Vehicle.plate_number.label("vehicle_plate_number"))
-    .outerjoin(Vehicle, or_(
-      Vehicle.borrower_id == User.user_id,
-      and_(Vehicle.owner_id == User.user_id, Vehicle.borrower_id.is_(None)),
-    ))
+  user = (
+    db.query(User)
+    .options(
+      joinedload(User.account),
+      joinedload(User.vehicle).joinedload(Vehicle.borrower_assignments),
+      joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
+    )
     .filter(User.account_id == current_account.account_id)
-    .order_by(Vehicle.vehicle_id.asc())
     .first()
   )
-  if profile_row is None:
+  if user is None:
     raise HTTPException(
       status_code=status.HTTP_404_NOT_FOUND,
       detail="No profile linked to this account (admin accounts do not have a User row)"
     )
-  user, vehicle_plate_number = profile_row
   profile = UserResponse.model_validate(user)
-  return profile.model_copy(update={"vehicle_plate_number": vehicle_plate_number})
+  active_vehicle = user.active_vehicle
+  return profile.model_copy(update={"vehicle_plate_number": active_vehicle.plate_number if active_vehicle else None})
 
 
 @router.patch("/me", response_model=UserUpdateResponse)

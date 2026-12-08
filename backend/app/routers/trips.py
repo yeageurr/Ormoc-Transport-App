@@ -13,7 +13,7 @@ from app.models.terminal import Terminal
 from app.models.trip import Trip
 from app.models.user import User
 from app.models.route import Route
-from app.models.vehicle import Vehicle
+from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.models.trip_pause_event import TripPauseEvent
 from app.services.trip_completion import complete_trip
 from app.services.geofence_service import is_inside_geofence
@@ -67,12 +67,26 @@ def start_trip(
   if route is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected route not found or inactive")
 
-  vehicle = driver.active_vehicle
-  if vehicle is None:
+  assigned_vehicle = driver.active_vehicle
+  if assigned_vehicle is None:
     raise HTTPException(
       status_code=status.HTTP_409_CONFLICT,
       detail="No vehicle is linked to your driver account. Contact an administrator.",
     )
+  # Serialize starts from multiple assigned borrowers on the same vehicle.
+  vehicle = db.query(Vehicle).filter(Vehicle.vehicle_id == assigned_vehicle.vehicle_id).with_for_update().first()
+  if vehicle is None:
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="The assigned vehicle is no longer available")
+  borrower_assignment = db.query(VehicleBorrowerAssignment.vehicle_id).filter(
+    VehicleBorrowerAssignment.vehicle_id == vehicle.vehicle_id,
+    VehicleBorrowerAssignment.borrower_id == driver.user_id,
+  ).first()
+  if vehicle.owner_id != driver.user_id and borrower_assignment is None:
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This vehicle is no longer assigned to your account")
+  if vehicle.owner_id == driver.user_id and db.query(VehicleBorrowerAssignment.vehicle_id).filter(
+    VehicleBorrowerAssignment.vehicle_id == vehicle.vehicle_id,
+  ).first():
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This vehicle is currently assigned to one or more borrowers")
 
   if vehicle.condition == VehicleCondition.UNDER_MAINTENANCE:
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This vehicle is under maintenance")

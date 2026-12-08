@@ -52,6 +52,14 @@ def geofence_ping(
       detail = "No vehicle is assigned to this driver today"
     )
 
+  vehicle_trip = (
+    db.query(Trip)
+    .filter(Trip.is_complete.is_(False), Trip.vehicle_id == vehicle.vehicle_id)
+    .first()
+  )
+  if vehicle_trip:
+    return {"currently_inside": False, "status_changed": False, "event": "trip_in_progress"}
+
   # Single-terminal scope — no terminal_id needed in the request.
   terminal = db.query(Terminal).first()
   if terminal is None:

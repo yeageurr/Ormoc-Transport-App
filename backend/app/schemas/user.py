@@ -3,7 +3,7 @@ import re
 
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
-from app.enums import AccountStatus, AccountRole, VehicleCondition
+from app.enums import AccountStatus, AccountRole
 from app.schemas.vehicle import VehicleBase, VehicleResponse
 
 
@@ -102,19 +102,15 @@ class EmailOtpVerify(BaseModel):
 
 
 class DriverAdminUpdate(BaseModel):
-  """Admin-managed driver profile and assigned-vehicle details."""
+  """Admin-managed driver account/profile details only."""
+  model_config = ConfigDict(extra="forbid")
+
   first_name: str | None = None
   last_name: str | None = None
   contact_number: str | None = None
   email: EmailStr | None = None
   license_num: str | None = None
   license_expiry: datetime | None = None
-  vehicle_plate_number: str | None = None
-  vehicle_body_number: str | None = None
-  vehicle_body_color: str | None = None
-  vehicle_registry_expiration: datetime | None = None
-  vehicle_condition: VehicleCondition | None = None
-  vehicle_is_registered: bool | None = None
 
   @field_validator("first_name", "last_name")
   @classmethod
@@ -150,57 +146,9 @@ class DriverAdminUpdate(BaseModel):
       raise ValueError("License number must be between 1 and 13 characters")
     return value
 
-  @field_validator("vehicle_plate_number")
-  @classmethod
-  def validate_vehicle_plate_number(cls, value: str | None) -> str | None:
-    if value is None:
-      raise ValueError("Vehicle plate number cannot be empty")
-    value = value.strip().upper()
-    if not value or len(value) > 8:
-      raise ValueError("Vehicle plate number must be between 1 and 8 characters")
-    return value
-
   @field_validator("license_expiry")
   @classmethod
   def validate_license_expiry(cls, value: datetime | None) -> datetime:
     if value is None:
       raise ValueError("License expiry date is required")
-    return value
-
-  @field_validator("vehicle_body_number")
-  @classmethod
-  def validate_vehicle_body_number(cls, value: str | None) -> str:
-    if value is None:
-      raise ValueError("Vehicle body number cannot be empty")
-    value = value.strip()
-    if not value or len(value) > 10:
-      raise ValueError("Vehicle body number must be between 1 and 10 characters")
-    return value
-
-  @field_validator("vehicle_body_color")
-  @classmethod
-  def validate_vehicle_body_color(cls, value: str | None) -> str:
-    if value is None or not re.fullmatch(r"#[0-9A-Fa-f]{6}", value):
-      raise ValueError("Vehicle body color must be a six-digit hex color")
-    return value.upper()
-
-  @field_validator("vehicle_registry_expiration")
-  @classmethod
-  def validate_vehicle_registry_expiration(cls, value: datetime | None) -> datetime:
-    if value is None:
-      raise ValueError("Vehicle registration expiry date is required")
-    return value
-
-  @field_validator("vehicle_condition")
-  @classmethod
-  def validate_vehicle_condition(cls, value: VehicleCondition | None) -> VehicleCondition:
-    if value is None:
-      raise ValueError("Vehicle condition is required")
-    return value
-
-  @field_validator("vehicle_is_registered")
-  @classmethod
-  def validate_vehicle_registration_state(cls, value: bool | None) -> bool:
-    if value is None:
-      raise ValueError("Vehicle registration status is required")
     return value

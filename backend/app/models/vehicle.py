@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Enum, ForeignKey, func
+from sqlalchemy import String, Boolean, DateTime, Enum, ForeignKey, func, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
@@ -11,6 +11,18 @@ if TYPE_CHECKING:
   from app.models.geofence_event import GeofenceEvent
   from app.models.trip import Trip
 
+
+
+class VehicleBorrowerAssignment(Base):
+  __tablename__ = "vehicle_borrower_assignments"
+  __table_args__ = (UniqueConstraint("borrower_id", name="uq_vehicle_borrower_assignments_borrower_id"),)
+
+  vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.vehicle_id", ondelete="CASCADE"), primary_key=True)
+  borrower_id: Mapped[int] = mapped_column(ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True)
+  assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+  vehicle: Mapped["Vehicle"] = relationship(back_populates="borrower_assignments")
+  borrower: Mapped["User"] = relationship(back_populates="borrower_assignments")
 
 
 class Vehicle(Base):
@@ -35,8 +47,22 @@ class Vehicle(Base):
   updated_on: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), onupdate=func.now())
 
   # Relationships
-  borrower_id: Mapped[int | None] = mapped_column(ForeignKey("users.user_id"), nullable=True, unique=True)
-  borrower: Mapped["User | None"] = relationship(foreign_keys=[borrower_id], back_populates="borrowed_vehicle")
+  borrower_assignments: Mapped[list[VehicleBorrowerAssignment]] = relationship(
+    back_populates="vehicle", cascade="all, delete-orphan", order_by=VehicleBorrowerAssignment.assigned_at
+  )
   owner: Mapped["User"] = relationship(foreign_keys=[owner_id], back_populates="vehicle")
   geofence_events: Mapped[list["GeofenceEvent"]] = relationship(back_populates="vehicle")
   direct_trips: Mapped[list["Trip"]] = relationship(back_populates="vehicle", foreign_keys="Trip.vehicle_id")
+
+  @property
+  def borrowers(self) -> list["User"]:
+    return [assignment.borrower for assignment in self.borrower_assignments]
+
+  @property
+  def borrower_ids(self) -> list[int]:
+    return [assignment.borrower_id for assignment in self.borrower_assignments]
+
+  @property
+  def borrower_id(self) -> int | None:
+    """Compatibility accessor for clients that still expect one borrower."""
+    return self.borrower_ids[0] if self.borrower_ids else None

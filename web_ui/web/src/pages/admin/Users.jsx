@@ -125,7 +125,7 @@ export default function Users() {
             className={adminCreateButtonClassName}
             onClick={() => {setShowAddUserModal(true)}}
           >
-            Add Driver + Vehicle
+            Add Driver
           </button>
         </div>
 
@@ -176,8 +176,8 @@ export default function Users() {
                     <td className="px-[9px] py-0">
                       <div className="flex items-center gap-2">
                         <button
-                          title="Edit driver and vehicle details"
-                          aria-label={`Edit driver and vehicle details for ${driver.first_name} ${driver.last_name}`}
+                          title="Edit driver account details"
+                          aria-label={`Edit driver account details for ${driver.first_name} ${driver.last_name}`}
                           className="rounded p-1.5 text-[#0879ac] transition-colors hover:bg-[#e8f6fc] disabled:opacity-40"
                           disabled={actioningId === driver.user_id}
                           onClick={() => setEditingDriver(driver)}
@@ -218,7 +218,7 @@ export default function Users() {
                     <div className="col-span-2 min-w-0"><dt className="text-[#718792]">Email</dt><dd className="m-0 break-all text-[#29485a]">{driver.email || "—"}</dd></div>
                   </dl>
                   <div className="mt-3 flex justify-end gap-2 border-t border-[#e3edf1] pt-2">
-                    <button title="Edit driver and vehicle details" aria-label={`Edit driver and vehicle details for ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#0879ac] hover:bg-[#e8f6fc] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setEditingDriver(driver)}><Pencil size={18} /></button>
+                    <button title="Edit driver account details" aria-label={`Edit driver account details for ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#0879ac] hover:bg-[#e8f6fc] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setEditingDriver(driver)}><Pencil size={18} /></button>
                     <button title={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} aria-label={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} className="h-11 w-11 rounded text-[#b57600] hover:bg-[#fff4d9] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setPendingAction({ type: driver.account?.status === "active" ? "suspend" : "reactivate", driver })}>{driver.account?.status === "active" ? <Power size={18} /> : <RotateCcw size={18} />}</button>
                     <button title="Deactivate User" aria-label={`Deactivate ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#c1363b] hover:bg-[#fff0f0] disabled:opacity-40" disabled={actioningId === driver.user_id || driver.account?.status === "disabled"} onClick={() => setPendingAction({ type: "delete", driver })}><Trash2 size={18} /></button>
                   </div>
@@ -245,7 +245,7 @@ export default function Users() {
           onSuccess={async () => {
             await loadDrivers();
             setEditingDriver(null);
-            showToast("success", "Driver and vehicle details were updated.");
+            showToast("success", "Driver account details were updated.");
           }}
         />}
         <UserActionConfirmModal
