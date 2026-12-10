@@ -1,128 +1,114 @@
-"""ETA inference shared by the API and the offline ML prediction command.
-
-With no trained artifact, this returns an explicitly labeled distance/speed
-baseline. Optional data-science dependencies are imported only when a model
-artifact is configured and present.
-"""
+"""ETA inference with a cached active estimator and distance/speed fallback."""
 
 from __future__ import annotations
 
-import math
+import logging
 import os
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-SCHEMA_VERSION = 1
-FEATURE_COLUMNS = (
-  "remaining_distance_km",
-  "route_distance_km",
-  "remaining_route_fraction",
-  "current_speed_kmh",
-  "route_average_speed_kmh",
-  "trip_elapsed_minutes",
-  "local_hour_sin",
-  "local_hour_cos",
-  "day_of_week_sin",
-  "day_of_week_cos",
-  "is_returning",
+from app.services.eta_features import (
+  MODEL_FEATURE_COLUMNS as FEATURE_COLUMNS,
+  SCHEMA_VERSION,
+  build_feature_dict,
 )
+
+logger = logging.getLogger(__name__)
 MAX_ETA_MINUTES = 240.0
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[3] / "ai_ml" / "models" / "eta_model.joblib"
+_MODEL_CACHE_KEY: tuple[int | None, str] | None = None
+_MODEL_CACHE: tuple[Any, Any] | None = None
 
 
 @dataclass(frozen=True)
 class EtaEstimate:
-  eta_minutes: float
+  eta_minutes: float | None
   source: str
+  model_version_id: int | None = None
 
   def as_dict(self) -> dict[str, Any]:
     return asdict(self)
 
 
-def _number(sample: dict[str, Any], key: str, *, minimum: float = 0) -> float:
-  try:
-    value = float(sample[key])
-  except (KeyError, TypeError, ValueError) as error:
-    raise ValueError(f"Missing or invalid ETA input: {key}") from error
-  if not math.isfinite(value) or value < minimum:
-    raise ValueError(f"ETA input {key} must be finite and at least {minimum}")
-  return value
-
-
-def _features(sample: dict[str, Any]) -> dict[str, float]:
-  remaining = _number(sample, "remaining_distance_km")
-  route_distance = _number(sample, "route_distance_km", minimum=0.000001)
-  current_speed = _number(sample, "current_speed_kmh")
-  route_speed = _number(sample, "route_average_speed_kmh")
-  elapsed = _number(sample, "trip_elapsed_minutes")
-  hour = _number(sample, "local_hour")
-  weekday = _number(sample, "day_of_week")
-  returning = _number(sample, "is_returning")
-  if remaining > route_distance * 1.05:
-    raise ValueError("remaining_distance_km cannot exceed route_distance_km")
-  if hour > 23 or not hour.is_integer() or weekday > 6 or not weekday.is_integer():
-    raise ValueError("ETA local_hour or day_of_week is out of range")
-  if returning not in (0, 1):
-    raise ValueError("is_returning must be 0 or 1")
-
-  hour_angle = 2 * math.pi * hour / 24
-  weekday_angle = 2 * math.pi * weekday / 7
-  return {
-    "remaining_distance_km": remaining,
-    "route_distance_km": route_distance,
-    "remaining_route_fraction": min(1.0, max(0.0, remaining / route_distance)),
-    "current_speed_kmh": current_speed,
-    "route_average_speed_kmh": route_speed,
-    "trip_elapsed_minutes": elapsed,
-    "local_hour_sin": math.sin(hour_angle),
-    "local_hour_cos": math.cos(hour_angle),
-    "day_of_week_sin": math.sin(weekday_angle),
-    "day_of_week_cos": math.cos(weekday_angle),
-    "is_returning": returning,
-  }
-
-
-def predict_eta(sample: dict[str, Any], model_path: Path | None = None) -> EtaEstimate | None:
-  """Predict minutes remaining, using the trained model when available.
-
-  Otherwise use a clearly identified route-distance/speed baseline. A paused
-  or near-stationary GPS speed falls back to configured route average speed.
-  """
-  model_path = model_path or Path(os.getenv("ETA_MODEL_PATH", str(DEFAULT_MODEL_PATH)))
-  features = _features(sample)
+def _baseline_eta(features: dict[str, float]) -> float | None:
   remaining = features["remaining_distance_km"]
   if remaining <= 0:
-    return EtaEstimate(0.0, "distance_speed_fallback")
-
+    return 0.0
   current_speed = features["current_speed_kmh"]
   route_speed = features["route_average_speed_kmh"]
   usable_speed = current_speed if current_speed >= 5.0 else route_speed
-  fallback = (
-    EtaEstimate(round(min(remaining / usable_speed * 60, MAX_ETA_MINUTES), 1), "distance_speed_fallback")
-    if usable_speed > 0 else None
-  )
-  if not model_path.is_file():
-    return fallback
+  if usable_speed <= 0:
+    return None
+  return round(min(remaining / usable_speed * 60, MAX_ETA_MINUTES), 1)
 
-  # No training/serving stack is required until an artifact is actually
-  # supplied. Deploy ai_ml/requirements.txt with the backend when enabling it.
+
+def baseline_eta_minutes(sample: dict[str, Any]) -> float | None:
+  """Return the same distance/speed baseline used when the model is absent."""
+  features = build_feature_dict(sample)
+  return _baseline_eta(features)
+
+
+def _load_estimator(
+  model_path: Path,
+  model_version_id: int | None,
+) -> tuple[Any, Any] | None:
+  global _MODEL_CACHE_KEY, _MODEL_CACHE
+  cache_key = (model_version_id, str(model_path.resolve()))
+  if _MODEL_CACHE_KEY == cache_key:
+    return _MODEL_CACHE
+  _MODEL_CACHE_KEY = cache_key
+  _MODEL_CACHE = None
+  if not model_path.is_file():
+    return None
   try:
     import joblib
     import pandas as pd
-  except ImportError:
-    return fallback
 
-  try:
     bundle = joblib.load(model_path)
+    if bundle.get("schema_version") != SCHEMA_VERSION:
+      raise ValueError("ETA model feature schema does not match this application")
+    if bundle.get("feature_columns") != list(FEATURE_COLUMNS):
+      raise ValueError("ETA model feature order does not match this application")
+    _MODEL_CACHE = (bundle["estimator"], pd)
+    return _MODEL_CACHE
   except ImportError:
-    # A model artifact may have been copied without installing the optional
-    # sklearn runtime. Continue serving the documented baseline in that case.
-    return fallback
-  if bundle.get("schema_version") != SCHEMA_VERSION:
-    raise ValueError("ETA model feature schema does not match this application")
-  if bundle.get("feature_columns") != list(FEATURE_COLUMNS):
-    raise ValueError("ETA model feature order does not match this application")
+    logger.warning("ETA model packages are unavailable; using distance/speed fallback")
+    return None
+  except (OSError, KeyError, AttributeError) as error:
+    logger.exception("Could not load active ETA model: %s", error)
+    return None
+
+
+def predict_eta(
+  sample: dict[str, Any],
+  model_path: Path | None = None,
+  model_version_id: int | None = None,
+) -> EtaEstimate:
+  """Predict remaining minutes, falling back when no usable model is available.
+
+  The caller supplies only the currently active model version, if one exists.
+  The cache key changes when that version or artifact path changes.
+  """
+  features = build_feature_dict(sample)
+  fallback = _baseline_eta(features)
+  if fallback is not None:
+    fallback_estimate = EtaEstimate(fallback, "distance_speed_fallback")
+  else:
+    fallback_estimate = None
+
+  explicitly_requested_path = model_path is not None
+  # API inference only uses a registered active version. The offline CLI may
+  # still explicitly point at a local artifact without logging a DB prediction.
+  if model_version_id is None and not explicitly_requested_path:
+    return fallback_estimate or EtaEstimate(None, "unavailable")
+
+  path = model_path or Path(os.getenv("ETA_MODEL_PATH", str(DEFAULT_MODEL_PATH)))
+  cached = _load_estimator(path, model_version_id)
+  if cached is None:
+    return fallback_estimate or EtaEstimate(None, "unavailable")
+
+  estimator, pd = cached
   frame = pd.DataFrame([[features[column] for column in FEATURE_COLUMNS]], columns=FEATURE_COLUMNS)
-  prediction = max(0.0, float(bundle["estimator"].predict(frame)[0]))
-  return EtaEstimate(round(min(prediction, MAX_ETA_MINUTES), 1), "trained_model")
+  prediction = max(0.0, float(estimator.predict(frame)[0]))
+  return EtaEstimate(round(min(prediction, MAX_ETA_MINUTES), 1), "trained_model", model_version_id)

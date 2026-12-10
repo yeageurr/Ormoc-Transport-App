@@ -12,6 +12,7 @@ if TYPE_CHECKING:
   from app.models.vehicle import Vehicle
   from app.models.route import Route
   from app.models.trip_pause_event import TripPauseEvent
+  from app.models.eta_prediction import EtaPrediction
 
 
 class Trip(Base):
@@ -49,3 +50,4 @@ class Trip(Base):
   pause_events: Mapped[list["TripPauseEvent"]] = relationship(
     back_populates="trip", cascade="all, delete-orphan", order_by="TripPauseEvent.paused_at"
   )
+  eta_predictions: Mapped[list["EtaPrediction"]] = relationship(back_populates="trip")

@@ -24,6 +24,8 @@ export type CommuterVehicle = {
   heading_to: string | null;
   trip_started_at: string | null;
   eta_minutes: number | null;
+  source?: string | null;
+  model_version?: number | null;
   latitude: number;
   longitude: number;
   speed_kmh: number;

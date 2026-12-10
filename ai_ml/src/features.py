@@ -2,38 +2,27 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-SCHEMA_VERSION = 1
+BACKEND_ROOT = Path(__file__).resolve().parents[2] / "backend"
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app.services.eta_features import (
+    MODEL_FEATURE_COLUMNS,
+    REQUIRED_INPUT_COLUMNS,
+    SCHEMA_VERSION,
+    build_feature_dict,
+)
+
 TARGET_COLUMN = "eta_remaining_minutes"
 GROUP_COLUMN = "trip_id"
-REQUIRED_INPUT_COLUMNS = (
-    "remaining_distance_km",
-    "route_distance_km",
-    "current_speed_kmh",
-    "route_average_speed_kmh",
-    "trip_elapsed_minutes",
-    "local_hour",
-    "day_of_week",
-    "is_returning",
-)
-MODEL_FEATURE_COLUMNS = (
-    "remaining_distance_km",
-    "route_distance_km",
-    "remaining_route_fraction",
-    "current_speed_kmh",
-    "route_average_speed_kmh",
-    "trip_elapsed_minutes",
-    "local_hour_sin",
-    "local_hour_cos",
-    "day_of_week_sin",
-    "day_of_week_cos",
-    "is_returning",
-)
 
 
 def build_features(rows: pd.DataFrame | Mapping[str, Any]) -> pd.DataFrame:
@@ -48,46 +37,13 @@ def build_features(rows: pd.DataFrame | Mapping[str, Any]) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Missing ETA input columns: {', '.join(missing)}")
 
-    frame = frame.loc[:, REQUIRED_INPUT_COLUMNS].copy()
-    for column in REQUIRED_INPUT_COLUMNS:
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    if frame.isna().any().any():
-        bad_columns = frame.columns[frame.isna().any()].tolist()
-        raise ValueError(f"ETA inputs contain missing or non-numeric values: {', '.join(bad_columns)}")
-
-    numeric = frame.drop(columns="is_returning").to_numpy(dtype=float)
-    if not np.isfinite(numeric).all():
-        raise ValueError("ETA inputs must be finite numbers")
-    if (frame[["remaining_distance_km", "route_distance_km", "current_speed_kmh", "route_average_speed_kmh", "trip_elapsed_minutes"]] < 0).any().any():
-        raise ValueError("Distance, speed, and elapsed-time inputs cannot be negative")
-    if (frame["route_distance_km"] <= 0).any():
-        raise ValueError("route_distance_km must be greater than zero")
-    if (frame["remaining_distance_km"] > frame["route_distance_km"] * 1.05).any():
-        raise ValueError("remaining_distance_km cannot exceed the assigned route distance")
-    if not frame["local_hour"].between(0, 23).all():
-        raise ValueError("local_hour must be between 0 and 23")
-    if not frame["day_of_week"].between(0, 6).all():
-        raise ValueError("day_of_week must be between 0 (Monday) and 6 (Sunday)")
-    if not frame["is_returning"].isin([0, 1, False, True]).all():
-        raise ValueError("is_returning must be 0 or 1")
-
-    hour_angle = 2 * np.pi * frame["local_hour"] / 24
-    weekday_angle = 2 * np.pi * frame["day_of_week"] / 7
-    features = pd.DataFrame(index=frame.index)
-    features["remaining_distance_km"] = frame["remaining_distance_km"]
-    features["route_distance_km"] = frame["route_distance_km"]
-    features["remaining_route_fraction"] = (
-        frame["remaining_distance_km"] / frame["route_distance_km"]
-    ).clip(0, 1)
-    features["current_speed_kmh"] = frame["current_speed_kmh"]
-    features["route_average_speed_kmh"] = frame["route_average_speed_kmh"]
-    features["trip_elapsed_minutes"] = frame["trip_elapsed_minutes"]
-    features["local_hour_sin"] = np.sin(hour_angle)
-    features["local_hour_cos"] = np.cos(hour_angle)
-    features["day_of_week_sin"] = np.sin(weekday_angle)
-    features["day_of_week_cos"] = np.cos(weekday_angle)
-    features["is_returning"] = frame["is_returning"].astype(int)
-    return features.loc[:, MODEL_FEATURE_COLUMNS].astype(float)
+    raw_rows = frame.loc[:, REQUIRED_INPUT_COLUMNS].to_dict(orient="records")
+    features = pd.DataFrame(
+        [build_feature_dict(row) for row in raw_rows],
+        index=frame.index,
+        columns=MODEL_FEATURE_COLUMNS,
+    )
+    return features.astype(float)
 
 
 def validate_training_frame(frame: pd.DataFrame) -> pd.DataFrame:

@@ -15,6 +15,9 @@ from app.models.password_reset_otp import PasswordResetOtp
 from app.models.password_change_otp import PasswordChangeOtp
 from app.models.passenger_queue_entry import PassengerQueueEntry
 from app.models.trip_pause_event import TripPauseEvent
+from app.models.eta_model_version import EtaModelVersion
+from app.models.eta_prediction import EtaPrediction
+from app.models.eta_evaluation_run import EtaEvaluationRun
 
 __all__ = [
   "Account",
@@ -35,4 +38,7 @@ __all__ = [
   "PasswordChangeOtp",
   "PassengerQueueEntry",
   "TripPauseEvent",
+  "EtaModelVersion",
+  "EtaPrediction",
+  "EtaEvaluationRun",
 ]
