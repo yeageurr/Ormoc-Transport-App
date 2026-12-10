@@ -4,14 +4,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-import joblib
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingRegressor
-from sklearn.model_selection import GroupShuffleSplit
-from sklearn.metrics import mean_absolute_error, median_absolute_error
+
+AI_ML_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = AI_ML_ROOT.parent
+BACKEND_ROOT = REPOSITORY_ROOT / "backend"
+if str(BACKEND_ROOT) not in sys.path:
+    sys.path.insert(0, str(BACKEND_ROOT))
+
+from app.database import SessionLocal  # noqa: E402
+from app.models.eta_model_version import EtaModelVersion  # noqa: E402
 
 try:
     from .features import (
@@ -44,9 +50,8 @@ except ImportError:  # Support ``python src/train_model.py`` from ai_ml/.
         summarize_legs,
     )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_PATH = PROJECT_ROOT / "data" / "trips_export.csv"
-DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "eta_model.joblib"
+DEFAULT_DATA_PATH = AI_ML_ROOT / "data" / "trips_export.csv"
+DEFAULT_VERSION_DIR = BACKEND_ROOT / "app" / "eta_models" / "versions"
 MIN_TRIPS = 30
 MIN_SNAPSHOTS = 200
 
@@ -109,11 +114,100 @@ def _validate_export_eligibility(
     return raw.loc[raw[GROUP_COLUMN].astype(str).isin(eligible_ids)].copy()
 
 
+def parse_cutoff(value: str | datetime | None) -> datetime:
+    """Parse an ISO-8601 cutoff; naive dates are rejected to avoid timezone guessing."""
+    if value is None:
+        return datetime.now(timezone.utc)
+    parsed = value if isinstance(value, datetime) else datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("--cutoff must include a timezone, for example 2026-12-10T00:00:00Z")
+    return parsed.astimezone(timezone.utc)
+
+
+def filter_legs_before_cutoff(raw: pd.DataFrame, cutoff: datetime) -> tuple[pd.DataFrame, list[str]]:
+    """Keep whole eligible trip legs whose recorded arrival is strictly before cutoff."""
+    if "time_arrived" not in raw.columns:
+        raise ValueError("Training CSV lacks time_arrived metadata; re-export with Part 1 eligibility data.")
+    keep_ids: set[str] = set()
+    excluded_ids: list[str] = []
+    for trip_id, group in raw.groupby(GROUP_COLUMN, sort=False, dropna=False):
+        arrivals = group["time_arrived"].drop_duplicates()
+        if len(arrivals) != 1 or pd.isna(arrivals.iloc[0]):
+            raise ValueError(f"Trip {trip_id} has missing or inconsistent time_arrived metadata")
+        arrival_value = arrivals.iloc[0]
+        arrival = arrival_value.to_pydatetime() if hasattr(arrival_value, "to_pydatetime") else arrival_value
+        if isinstance(arrival, str):
+            arrival = datetime.fromisoformat(arrival.replace("Z", "+00:00"))
+        if not isinstance(arrival, datetime) or arrival.tzinfo is None:
+            raise ValueError(f"Trip {trip_id} time_arrived must include a timezone")
+        if arrival.astimezone(timezone.utc) < cutoff:
+            keep_ids.add(str(trip_id))
+        else:
+            excluded_ids.append(str(trip_id))
+    return raw.loc[raw[GROUP_COLUMN].astype(str).isin(keep_ids)].copy(), excluded_ids
+
+
+def _save_versioned_bundle(
+    bundle: dict[str, object],
+    *,
+    cutoff: datetime,
+    n_training_trips: int,
+    n_training_snapshots: int,
+    sklearn_version: str,
+    metrics: dict[str, object],
+    versions_dir: Path,
+    session_factory=SessionLocal,
+) -> tuple[int, Path, str]:
+    """Reserve an ID, save its immutable artifact, and register that artifact."""
+    from sqlalchemy import text
+
+    import joblib
+
+    db = session_factory()
+    artifact_path: Path | None = None
+    try:
+        version_id = int(db.execute(text(
+            "SELECT nextval(pg_get_serial_sequence('eta_model_versions', 'version_id'))"
+        )).scalar_one())
+        filename = f"eta_hgbr_v{version_id}.joblib"
+        artifact_path = versions_dir / filename
+        artifact_path.parent.mkdir(parents=True, exist_ok=True)
+        bundle["model_version_id"] = version_id
+        joblib.dump(bundle, artifact_path)
+        relative_path = artifact_path.relative_to(BACKEND_ROOT).as_posix()
+        trained_at = datetime.now(timezone.utc)
+        db.add(EtaModelVersion(
+            version_id=version_id,
+            algorithm="hgbr",
+            trained_at=trained_at,
+            schema_version=SCHEMA_VERSION,
+            n_training_trips=n_training_trips,
+            n_training_snapshots=n_training_snapshots,
+            data_cutoff=cutoff,
+            sklearn_version=sklearn_version,
+            artifact_path=relative_path,
+            metrics=metrics,
+            is_active=False,
+        ))
+        db.commit()
+        return version_id, artifact_path, relative_path
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
 def train(
     data_path: Path,
-    model_path: Path,
     manifest_path: Path | None = None,
+    *,
+    cutoff: str | datetime | None = None,
+    min_trips: int = MIN_TRIPS,
+    versions_dir: Path = DEFAULT_VERSION_DIR,
+    session_factory=SessionLocal,
 ) -> dict[str, object]:
+    cutoff_at = parse_cutoff(cutoff)
     try:
         raw = pd.read_csv(data_path)
     except pd.errors.EmptyDataError as error:
@@ -125,17 +219,36 @@ def train(
         raise ValueError(f"No ETA training rows found in {data_path}")
 
     raw = _validate_export_eligibility(raw, manifest)
+    raw, cutoff_excluded_ids = filter_legs_before_cutoff(raw, cutoff_at)
+    print(f"Data cutoff (exclusive upper bound): {cutoff_at.isoformat()}")
+    print(f"Eligible trips excluded by cutoff: {len(cutoff_excluded_ids)}")
+    if not raw.empty:
+        print(f"Cutoff-excluded trip IDs: {', '.join(cutoff_excluded_ids)}")
+    if raw.empty:
+        raise ValueError("No eligible trip legs arrived before the selected cutoff")
+
     prepared = validate_training_frame(raw)
     trip_groups = raw[GROUP_COLUMN].astype(str)
     unique_trips = trip_groups.nunique()
-    if unique_trips < MIN_TRIPS:
+    if unique_trips < min_trips:
         raise ValueError(
-            f"Need at least {MIN_TRIPS} distinct trips before training; found {unique_trips}."
+            f"Need at least {min_trips} distinct trips before training; found {unique_trips}."
         )
     if len(prepared) < MIN_SNAPSHOTS:
         raise ValueError(
             f"Need at least {MIN_SNAPSHOTS} valid progress snapshots; found {len(prepared)}."
         )
+
+    try:
+        import joblib  # noqa: F401
+        import sklearn
+        from sklearn.ensemble import HistGradientBoostingRegressor
+        from sklearn.metrics import mean_absolute_error, median_absolute_error
+        from sklearn.model_selection import GroupShuffleSplit
+    except ImportError as error:
+        raise RuntimeError(
+            "ETA training dependencies are missing. Install ai_ml/requirements.txt in the selected venv."
+        ) from error
 
     x = build_features(raw)
     y = prepared[TARGET_COLUMN]
@@ -158,6 +271,10 @@ def train(
         "training_trip_count": int(trip_groups.iloc[train_indices].nunique()),
         "validation_trip_count": int(trip_groups.iloc[validation_indices].nunique()),
         "snapshot_count": int(len(raw)),
+        "n_training_trips_after_cutoff": int(unique_trips),
+        "n_training_snapshots_after_cutoff": int(len(x)),
+        "data_cutoff": cutoff_at.isoformat(),
+        "sklearn_version": sklearn.__version__,
     }
 
     # Refit on all eligible trips only after the held-out trip evaluation.
@@ -169,19 +286,30 @@ def train(
         "trained_at_utc": datetime.now(timezone.utc).isoformat(),
         "metrics": metrics,
     }
-    model_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(bundle, model_path)
-    return metrics
+    version_id, model_path, relative_path = _save_versioned_bundle(
+        bundle,
+        cutoff=cutoff_at,
+        n_training_trips=int(unique_trips),
+        n_training_snapshots=int(len(x)),
+        sklearn_version=sklearn.__version__,
+        metrics=metrics,
+        versions_dir=versions_dir,
+        session_factory=session_factory,
+    )
+    return {"version_id": version_id, "model_path": str(model_path), "artifact_path": relative_path, **metrics}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data", type=Path, default=DEFAULT_DATA_PATH)
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH)
     parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument("--cutoff", type=str, default=None, help="Exclusive ISO-8601 trip-arrival cutoff with timezone.")
+    parser.add_argument("--min-trips", type=int, default=MIN_TRIPS)
     args = parser.parse_args()
-    metrics = train(args.data, args.model, args.manifest)
-    print(json.dumps({"model_path": str(args.model), **metrics}, indent=2))
+    if args.min_trips < 1:
+        parser.error("--min-trips must be at least 1")
+    metrics = train(args.data, args.manifest, cutoff=args.cutoff, min_trips=args.min_trips)
+    print(json.dumps(metrics, indent=2))
 
 
 if __name__ == "__main__":

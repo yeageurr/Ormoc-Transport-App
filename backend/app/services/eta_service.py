@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import logging
+import importlib.metadata
+import sys
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from time import perf_counter
+from collections import Counter
 from zoneinfo import ZoneInfo
 
 from sqlalchemy.exc import IntegrityError
@@ -18,7 +22,7 @@ from app.models.eta_prediction import EtaPrediction
 from app.models.gps_log import GpsLog
 from app.models.trip import Trip
 from app.services.eta_features import SCHEMA_VERSION, build_feature_dict
-from app.services.eta_prediction import EtaEstimate, baseline_eta_minutes, predict_eta
+from app.services.eta_prediction import EtaEstimate, baseline_eta_minutes, load_registered_model, predict_eta
 from app.services.route_progress import remaining_route_distance_km
 
 logger = logging.getLogger(__name__)
@@ -53,11 +57,91 @@ def active_model(db: Session) -> EtaModelVersion | None:
   )
 
 
-def _model_path(version: EtaModelVersion | None) -> Path | None:
-  if version is None:
+def initialize_eta_model() -> None:
+  """Warm the active registered artifact once during application startup."""
+  db = SessionLocal()
+  try:
+    version = active_model(db)
+    if version is None:
+      logger.info(
+        "ETA startup: source=distance_speed_fallback; no active registry version; Python=%s",
+        sys.version.split()[0],
+      )
+      return
+    path = resolve_model_path(version.artifact_path)
+    started = perf_counter()
+    try:
+      loaded = path.is_file() and load_registered_model(path, version.version_id)
+    except Exception:
+      logger.exception("ETA startup: could not load registered model version %s", version.version_id)
+      loaded = False
+    elapsed = perf_counter() - started
+    logger.info(
+      "ETA startup: source=%s active_version_id=%s model_file_present=%s load_seconds=%.3f Python=%s",
+      "trained_model" if loaded else "distance_speed_fallback",
+      version.version_id,
+      path.is_file(),
+      elapsed,
+      sys.version.split()[0],
+    )
+  except Exception:
+    logger.exception(
+      "ETA startup: registry unavailable; serving distance/speed fallback; Python=%s",
+      sys.version.split()[0],
+    )
+  finally:
+    db.close()
+
+
+def eta_model_status(db: Session) -> dict[str, object]:
+  """Admin diagnostic for active artifact availability and recent sources."""
+  version = active_model(db)
+  model_file_present = False
+  serving_trained_model = False
+  if version is not None:
+    path = resolve_model_path(version.artifact_path)
+    model_file_present = path.is_file()
+    if model_file_present:
+      try:
+        serving_trained_model = load_registered_model(path, version.version_id)
+      except Exception:
+        logger.exception("ETA status: could not load model version %s", version.version_id)
+
+  recent_sources = [
+    source
+    for (source,) in (
+      db.query(EtaPrediction.source)
+      .order_by(EtaPrediction.created_at.desc(), EtaPrediction.prediction_id.desc())
+      .limit(100)
+      .all()
+    )
+  ]
+  return {
+    "active_version_id": version.version_id if version else None,
+    "source_in_use": "trained_model" if serving_trained_model else "fallback",
+    "scikit_learn_version": _installed_version("scikit-learn"),
+    "joblib_version": _installed_version("joblib"),
+    "pandas_version": _installed_version("pandas"),
+    "model_file_present": model_file_present,
+    "last_100_prediction_source_counts": dict(Counter(recent_sources)),
+  }
+
+
+def _installed_version(package_name: str) -> str | None:
+  try:
+    return importlib.metadata.version(package_name)
+  except importlib.metadata.PackageNotFoundError:
     return None
-  path = Path(version.artifact_path)
-  return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def resolve_model_path(artifact_path: str) -> Path:
+  """Resolve backend-relative artifacts and the legacy repository-relative path."""
+  path = Path(artifact_path)
+  if path.is_absolute():
+    return path
+  backend_root = PROJECT_ROOT / "backend"
+  candidates = (backend_root / path, PROJECT_ROOT / path)
+  return next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
 
 
 def build_eta_inputs(trip: Trip, ping: GpsLog | None, now: datetime | None = None) -> EtaCalculation:
@@ -150,7 +234,7 @@ def calculate_eta(db: Session, trip: Trip, ping: GpsLog | None, now: datetime | 
 
   try:
     active = active_model(db)
-    path = _model_path(active)
+    path = resolve_model_path(active.artifact_path) if active else None
     estimate = predict_eta(
       calculation.raw_sample or {},
       model_path=path,
@@ -212,6 +296,7 @@ def record_eta_prediction(trip_id: int, gps_log_id: int) -> None:
   db = SessionLocal()
   calculation: EtaCalculation | None = None
   ping: GpsLog | None = None
+  trip: Trip | None = None
   try:
     existing = db.query(EtaPrediction.prediction_id).filter(
       EtaPrediction.trip_id == trip_id,
@@ -252,6 +337,15 @@ def record_eta_prediction(trip_id: int, gps_log_id: int) -> None:
       remaining_distance_km=calculation.remaining_distance_km,
       baseline_eta_minutes=calculation.baseline_eta_minutes,
     )
+    # The background task can finish after trip completion. Preserve the actual
+    # outcome in that race instead of relying on a later backfill.
+    completed_at = getattr(trip, "time_arrived", None)
+    if getattr(trip, "is_complete", False) and completed_at is not None:
+      row.actual_arrival_at = completed_at
+      row.error_seconds = (
+        (completed_at - row.predicted_arrival_at).total_seconds()
+        if row.predicted_arrival_at is not None else None
+      )
     db.add(row)
     db.commit()
   except IntegrityError:
@@ -273,6 +367,9 @@ def record_eta_prediction(trip_id: int, gps_log_id: int) -> None:
         remaining_distance_km=calculation.remaining_distance_km if calculation else None,
         baseline_eta_minutes=calculation.baseline_eta_minutes if calculation else None,
       )
+      completed_at = getattr(trip, "time_arrived", None) if trip is not None else None
+      if trip is not None and getattr(trip, "is_complete", False) and completed_at is not None:
+        row.actual_arrival_at = completed_at
       db.add(row)
       db.commit()
     except IntegrityError:

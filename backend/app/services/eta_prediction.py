@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import importlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from app.services.eta_features import (
@@ -62,15 +64,26 @@ def _load_estimator(
   if not model_path.is_file():
     return None
   try:
-    import joblib
-    import pandas as pd
+    import_started = perf_counter()
+    import sklearn  # noqa: F401 - a model artifact requires scikit-learn to deserialize
+    joblib = importlib.import_module("joblib")
+    pd = importlib.import_module("pandas")
+    dependency_import_seconds = perf_counter() - import_started
 
+    load_started = perf_counter()
     bundle = joblib.load(model_path)
+    artifact_load_seconds = perf_counter() - load_started
     if bundle.get("schema_version") != SCHEMA_VERSION:
       raise ValueError("ETA model feature schema does not match this application")
     if bundle.get("feature_columns") != list(FEATURE_COLUMNS):
       raise ValueError("ETA model feature order does not match this application")
     _MODEL_CACHE = (bundle["estimator"], pd)
+    logger.info(
+      "ETA model version %s loaded: dependency_import_seconds=%.3f artifact_load_seconds=%.3f",
+      model_version_id,
+      dependency_import_seconds,
+      artifact_load_seconds,
+    )
     return _MODEL_CACHE
   except ImportError:
     logger.warning("ETA model packages are unavailable; using distance/speed fallback")
@@ -78,6 +91,11 @@ def _load_estimator(
   except (OSError, KeyError, AttributeError) as error:
     logger.exception("Could not load active ETA model: %s", error)
     return None
+
+
+def load_registered_model(model_path: Path, model_version_id: int) -> bool:
+  """Warm the versioned model cache and report whether inference can use it."""
+  return _load_estimator(model_path, model_version_id) is not None
 
 
 def predict_eta(

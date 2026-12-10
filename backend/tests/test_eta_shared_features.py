@@ -153,6 +153,7 @@ def test_model_load_is_cached_and_reloaded_for_a_different_version(tmp_path, mon
     fake_joblib = ModuleType("joblib")
     fake_joblib.load = fake_load
     monkeypatch.setitem(sys.modules, "joblib", fake_joblib)
+    monkeypatch.setitem(sys.modules, "sklearn", ModuleType("sklearn"))
     monkeypatch.setattr(eta_prediction, "_MODEL_CACHE_KEY", None)
     monkeypatch.setattr(eta_prediction, "_MODEL_CACHE", None)
 
@@ -164,6 +165,25 @@ def test_model_load_is_cached_and_reloaded_for_a_different_version(tmp_path, mon
     assert first.model_version_id == 1
     assert changed_version.model_version_id == 2
     assert len(calls) == 2
+
+
+def test_unregistered_legacy_artifact_is_not_served(monkeypatch, tmp_path):
+    artifact = tmp_path / "legacy.joblib"
+    artifact.write_bytes(b"unregistered")
+    calls = []
+
+    fake_joblib = ModuleType("joblib")
+    fake_joblib.load = lambda path: calls.append(path)
+    monkeypatch.setitem(sys.modules, "joblib", fake_joblib)
+    monkeypatch.setenv("ETA_MODEL_PATH", str(artifact))
+    monkeypatch.setattr(eta_prediction, "_MODEL_CACHE_KEY", None)
+    monkeypatch.setattr(eta_prediction, "_MODEL_CACHE", None)
+
+    result = eta_prediction.predict_eta(sample())
+
+    assert result.source == "distance_speed_fallback"
+    assert result.eta_minutes is not None
+    assert calls == []
 
 
 def test_ping_background_task_uses_its_own_session_and_records_baseline(monkeypatch):

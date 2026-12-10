@@ -14,6 +14,7 @@ ormoctransportapp/*
 .envrc
 ai_ml/data/trips_export.csv
 ai_ml/models/*.joblib
+backend/app/eta_models/versions/*.joblib
 appicons.zip
 database_backup
-supabase_backup_2026-12-10.sql
+supabase_backup_*.sql
