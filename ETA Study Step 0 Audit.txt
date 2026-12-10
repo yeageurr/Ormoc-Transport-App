@@ -1,0 +1,62 @@
+ETA Study Plan — Step 0 Read-Only Audit
+
+Scope
+Inspected the ETA, GPS, route, trip completion, training, and migration code named in the study plan. No application code or configuration was changed.
+
+Recovery point
+Branch: main
+Worktree: clean before audit
+Backup tag: backup/eta-study-before-20261210
+Commit: aa830538a7e7913b2d1416db150e346a72e340bb
+
+Findings
+
+1. ETA source in production
+The deployed service's actual runtime environment cannot be verified from this repository. The repository has no model artifact under ai_ml/models (only .gitkeep). The service uses the distance/speed fallback when the configured artifact is absent or its required packages cannot be imported. A separately supplied artifact or ETA_MODEL_PATH in deployment could change the result.
+
+2. Route average duration and leakage
+routes.average_travel_duration is stored route configuration. It is set when an administrator generates route geometry through Mapbox Directions. No code was found that recomputes it from completed trips. The current code therefore does not show test-trip outcome leakage through this field.
+
+3. Trip completion
+The driver's POST /trips/{trip_id}/end endpoint calls complete_trip() in backend/app/services/trip_completion.py. That service sets time_arrived and is_complete. backend/app/jobs/auto_end_trips.py uses the same completion service to close trips at the 24-hour limit. backend/app/main.py starts the job, which polls every 30 seconds.
+
+Conflicts or gaps to resolve before implementation
+
+1. Training and serving have separate feature builders. Training uses build_features() in ai_ml/src/features.py; serving uses _features() in backend/app/services/eta_prediction.py. This creates a feature-parity risk. The plan proposes unifying them.
+
+2. Live ETA features use server time. The driver and commuter ETA paths derive hour, weekday, and elapsed time from the current server time, while the training export derives these from each GPS ping's recorded_at. To align with training, the proposed ping-time logging should use the new ping timestamp for these features.
+
+3. ETA is calculated on demand, not stored per ping. The driver ETA endpoint and commuter live-vehicle endpoint call the predictor. POST /gps stores GPS pings but does not record ETA predictions. The repository has no ETA prediction, model-version, or evaluation-run tables/migrations.
+
+4. There is no active model-version mechanism or prediction cache. The service loads the configured .joblib file on each prediction call. The trainer saves to the default single artifact path.
+
+5. Training uses a grouped random holdout, not a chronological split. train_model.py uses GroupShuffleSplit(test_size=0.2, random_state=42), grouped by trip_id. The proposed walk-forward study would be a separate evaluation process unless the team decides to change the trainer too.
+
+6. Backend dependencies do not include the ETA model runtime packages. ai_ml/requirements.txt includes joblib, pandas, and scikit-learn. The backend service currently falls back when required imports are unavailable.
+
+7. No backend automated test suite or backend test directory was found in the inspected repository tree. The requested tests would need to be added.
+
+Migration convention
+The existing migration history uses PostgreSQL enums. Some SQLAlchemy Enum declarations store member names, while AuditAction explicitly uses values_callable. The plan's String columns with CHECK constraints avoid introducing additional PostgreSQL enum types.
+
+Relevant code locations
+- backend/app/routers/gps.py: GPS ping and current-location endpoints
+- backend/app/routers/eta.py: authenticated driver ETA endpoint
+- backend/app/routers/commuter.py: public live-vehicle ETA calculation
+- backend/app/services/eta_prediction.py: model loading, feature construction, prediction and fallback
+- backend/app/services/route_progress.py: route matching and remaining-distance calculation
+- backend/app/services/trip_completion.py: trip completion and derived metrics
+- backend/app/jobs/auto_end_trips.py: 24-hour automatic completion job
+- backend/app/routers/routes.py: route geometry generation and average duration assignment
+- backend/app/models/route.py: stored route duration field
+- ai_ml/src/features.py: training feature schema and transformation
+- ai_ml/src/export_training_data.py: completed-trip/GPS training export
+- ai_ml/src/train_model.py: model fitting, grouped split and artifact saving
+- backend/alembic/versions/: existing migrations; no ETA study tables found
+
+Confirmation needed before implementation
+- Confirm how to verify the deployed model artifact/source; repository inspection cannot establish the live production setting.
+- Confirm that training and serving feature construction should be unified.
+- Confirm that ping-time ETA feature timestamps should use GpsLog.recorded_at to match training.
+- Confirm the intended relationship between the existing grouped random holdout and the new walk-forward study.
+- Confirm whether ETA model dependencies should be added to backend/requirements.txt for deployment.

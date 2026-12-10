@@ -27,8 +27,16 @@ def gps_distance_km(points: list[GpsLog]) -> float:
   return round(distance_km, 3)
 
 
-def complete_trip(db: Session, trip: Trip, completed_at: datetime) -> None:
+def complete_trip(
+  db: Session,
+  trip: Trip,
+  completed_at: datetime,
+  *,
+  completion_reason: str,
+) -> None:
   """Finalize a trip and its derived metrics without committing the transaction."""
+  if completion_reason not in {"driver", "auto"}:
+    raise ValueError("completion_reason must be 'driver' or 'auto'")
   if trip.is_complete:
     return
 
@@ -39,6 +47,7 @@ def complete_trip(db: Session, trip: Trip, completed_at: datetime) -> None:
     departed = departed.replace(tzinfo=timezone.utc)
 
   trip.time_arrived = completed_at
+  trip.completion_reason = completion_reason
   trip.trip_duration_minutes = round(max(0, (completed_at - departed).total_seconds()) / 60, 2)
   average_speed = (
     db.query(func.avg(GpsLog.speed_kmh))
