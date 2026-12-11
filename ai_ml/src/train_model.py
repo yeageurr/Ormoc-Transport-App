@@ -54,6 +54,14 @@ DEFAULT_DATA_PATH = AI_ML_ROOT / "data" / "trips_export.csv"
 DEFAULT_VERSION_DIR = BACKEND_ROOT / "app" / "eta_models" / "versions"
 MIN_TRIPS = 30
 MIN_SNAPSHOTS = 200
+HGBR_PARAMS = {
+    "loss": "absolute_error",
+    "learning_rate": 0.06,
+    "max_iter": 250,
+    "max_leaf_nodes": 15,
+    "l2_regularization": 1.0,
+    "random_state": 42,
+}
 
 
 LEG_METADATA_COLUMNS = (
@@ -255,14 +263,7 @@ def train(
     splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
     train_indices, validation_indices = next(splitter.split(x, y, groups=trip_groups))
 
-    estimator = HistGradientBoostingRegressor(
-        loss="absolute_error",
-        learning_rate=0.06,
-        max_iter=250,
-        max_leaf_nodes=15,
-        l2_regularization=1.0,
-        random_state=42,
-    )
+    estimator = HistGradientBoostingRegressor(**HGBR_PARAMS)
     estimator.fit(x.iloc[train_indices], y.iloc[train_indices])
     validation_prediction = estimator.predict(x.iloc[validation_indices]).clip(0)
     metrics = {
@@ -273,6 +274,9 @@ def train(
         "snapshot_count": int(len(raw)),
         "n_training_trips_after_cutoff": int(unique_trips),
         "n_training_snapshots_after_cutoff": int(len(x)),
+        # Persist the exact training legs so later live comparisons can
+        # reproduce the same cutoff and membership for other algorithms.
+        "training_trip_ids": sorted(int(trip_id) for trip_id in trip_groups.unique()),
         "data_cutoff": cutoff_at.isoformat(),
         "sklearn_version": sklearn.__version__,
     }
