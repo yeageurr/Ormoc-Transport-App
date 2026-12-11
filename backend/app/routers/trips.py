@@ -226,7 +226,7 @@ def end_trip(
   if trip.is_complete:
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Trip is already complete")
 
-  complete_trip(db, trip, datetime.now(timezone.utc))
+  complete_trip(db, trip, datetime.now(timezone.utc), completion_reason="driver")
   db.commit()
   db.refresh(trip)
   return trip

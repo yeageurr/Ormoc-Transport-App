@@ -16,6 +16,7 @@ def remaining_route_distance_km(
   route_distance_km: float,
   *,
   returning: bool = False,
+  enforce_snap_limit: bool = True,
 ) -> tuple[float, float] | None:
   """Return (remaining route km, GPS-to-route snap meters) for a GeoJSON line."""
   if not isinstance(geometry, dict) or geometry.get("type") != "LineString":
@@ -69,7 +70,7 @@ def remaining_route_distance_km(
       best_along_distance = cumulative[index] + fraction * segment_lengths[index]
 
   snap_distance = math.sqrt(best_distance_squared)
-  if snap_distance > MAX_ROUTE_SNAP_DISTANCE_METERS:
+  if enforce_snap_limit and snap_distance > MAX_ROUTE_SNAP_DISTANCE_METERS:
     return None
   progress = min(1.0, max(0.0, best_along_distance / geometry_length))
   return max(0.0, route_distance_km * (1 - progress)), snap_distance

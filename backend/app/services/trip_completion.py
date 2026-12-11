@@ -9,6 +9,7 @@ from app.models.audit_log import AuditLog
 from app.models.gps_log import GpsLog
 from app.models.trip import Trip
 from app.models.trip_pause_event import TripPauseEvent
+from app.services.eta_actuals import update_trip_prediction_actuals
 
 
 def gps_distance_km(points: list[GpsLog]) -> float:
@@ -27,9 +28,19 @@ def gps_distance_km(points: list[GpsLog]) -> float:
   return round(distance_km, 3)
 
 
-def complete_trip(db: Session, trip: Trip, completed_at: datetime) -> None:
+def complete_trip(
+  db: Session,
+  trip: Trip,
+  completed_at: datetime,
+  *,
+  completion_reason: str,
+) -> None:
   """Finalize a trip and its derived metrics without committing the transaction."""
+  if completion_reason not in {"driver", "auto"}:
+    raise ValueError("completion_reason must be 'driver' or 'auto'")
   if trip.is_complete:
+    if trip.time_arrived is not None:
+      update_trip_prediction_actuals(db, trip.trip_id, trip.time_arrived)
     return
 
   if completed_at.tzinfo is None:
@@ -39,6 +50,7 @@ def complete_trip(db: Session, trip: Trip, completed_at: datetime) -> None:
     departed = departed.replace(tzinfo=timezone.utc)
 
   trip.time_arrived = completed_at
+  trip.completion_reason = completion_reason
   trip.trip_duration_minutes = round(max(0, (completed_at - departed).total_seconds()) / 60, 2)
   average_speed = (
     db.query(func.avg(GpsLog.speed_kmh))
@@ -49,6 +61,7 @@ def complete_trip(db: Session, trip: Trip, completed_at: datetime) -> None:
   points = db.query(GpsLog).filter(GpsLog.trip_id == trip.trip_id).order_by(GpsLog.recorded_at.asc()).all()
   trip.distance_traveled_km = gps_distance_km(points)
   trip.is_complete = True
+  update_trip_prediction_actuals(db, trip.trip_id, completed_at)
 
   open_pauses = db.query(TripPauseEvent).filter(
     TripPauseEvent.trip_id == trip.trip_id,

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.permissions import get_driver_profile, require_role
 from app.database import get_db
-from app.enums import AccountRole, TripStatus, VehicleActivityStatus
+from app.enums import AccountRole, VehicleActivityStatus
 from app.models.account import Account
 from app.models.driver_location import DriverLocation
 from app.models.gps_log import GpsLog
@@ -21,13 +21,11 @@ from app.models.passenger_queue_entry import PassengerQueueEntry
 from app.models.trip_pause_event import TripPauseEvent
 from app.models.user import User
 from app.services.geofence_service import is_inside_geofence
-from app.services.eta_prediction import predict_eta
-from app.services.route_progress import remaining_route_distance_km
+from app.services.eta_service import calculate_eta, latest_fresh_prediction
 from app.websocket.connection_manager import manager
 
 router = APIRouter()
 PH = ZoneInfo("Asia/Manila")
-MAX_ETA_FIX_AGE_SECONDS = 60
 
 
 def _active_passenger_count(db: Session, route_id: int, now: datetime) -> int:
@@ -97,6 +95,8 @@ class CommuterVehicleResponse(BaseModel):
   heading_to: str | None
   trip_started_at: datetime | None
   eta_minutes: float | None
+  source: str | None = None
+  model_version: int | None = None
   latitude: float
   longitude: float
   speed_kmh: float
@@ -208,45 +208,30 @@ def list_public_live_vehicles(db: Session = Depends(get_db)):
       location = active_driver_location
     route = active_trip.route if active_trip else None
     eta_minutes = None
-    if active_trip and route and route.route_geometry and not active_trip.is_complete:
-      latest_ping = (
-        db.query(GpsLog)
-        .filter(GpsLog.trip_id == active_trip.trip_id)
-        .order_by(GpsLog.recorded_at.desc(), GpsLog.gps_log_id.desc())
-        .first()
-      )
-      if latest_ping:
-        ping_time = latest_ping.recorded_at
-        if ping_time.tzinfo is None:
-          ping_time = ping_time.replace(tzinfo=timezone.utc)
-        age_seconds = (now - ping_time.astimezone(timezone.utc)).total_seconds()
-        route_distance = float(route.distance or 0)
-        progress = remaining_route_distance_km(
-          route.route_geometry,
-          float(latest_ping.latitude),
-          float(latest_ping.longitude),
-          route_distance,
-          returning=active_trip.status == TripStatus.RETURNING,
-        ) if age_seconds <= MAX_ETA_FIX_AGE_SECONDS else None
-        if progress:
-          remaining_km, _ = progress
-          average_duration = float(route.average_travel_duration or 0)
-          route_average_speed = route_distance * 60 / average_duration if average_duration > 0 else 0
-          departed_at = active_trip.time_departed
-          if departed_at.tzinfo is None:
-            departed_at = departed_at.replace(tzinfo=timezone.utc)
-          local_now = now.astimezone(PH)
-          estimate = predict_eta({
-            "remaining_distance_km": remaining_km,
-            "route_distance_km": route_distance,
-            "current_speed_kmh": max(0.0, float(latest_ping.speed_kmh or 0)),
-            "route_average_speed_kmh": route_average_speed,
-            "trip_elapsed_minutes": max(0.0, (now - departed_at.astimezone(timezone.utc)).total_seconds() / 60),
-            "local_hour": local_now.hour,
-            "day_of_week": local_now.weekday(),
-            "is_returning": int(active_trip.status == TripStatus.RETURNING),
-          })
-          eta_minutes = estimate.eta_minutes if estimate else None
+    eta_source = None
+    model_version = None
+    if active_trip and not active_trip.is_complete:
+      try:
+        stored = latest_fresh_prediction(db, active_trip.trip_id, now)
+        if stored is not None:
+          eta_minutes = float(stored.predicted_eta_minutes)
+          eta_source = stored.source
+          model_version = stored.model_version_id
+        else:
+          latest_ping = (
+            db.query(GpsLog)
+            .filter(GpsLog.trip_id == active_trip.trip_id)
+            .order_by(GpsLog.recorded_at.desc(), GpsLog.gps_log_id.desc())
+            .first()
+          )
+          calculation = calculate_eta(db, active_trip, latest_ping, now)
+          eta_minutes = calculation.estimate.eta_minutes
+          eta_source = calculation.estimate.source
+          model_version = calculation.estimate.model_version_id
+      except ValueError:
+        # A malformed ping for one trip must not hide the other live vehicles.
+        eta_minutes = None
+        eta_source = "unavailable"
     results.append(CommuterVehicleResponse(
       vehicle_id=vehicle.vehicle_id,
       plate_number=vehicle.plate_number,
@@ -263,6 +248,8 @@ def list_public_live_vehicles(db: Session = Depends(get_db)):
       ),
       trip_started_at=active_trip.time_departed if active_trip else None,
       eta_minutes=eta_minutes,
+      source=eta_source,
+      model_version=model_version,
       latitude=float(location.latitude),
       longitude=float(location.longitude),
       speed_kmh=float(location.speed_kmh),

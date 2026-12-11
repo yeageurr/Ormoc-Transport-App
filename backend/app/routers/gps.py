@@ -1,7 +1,7 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -12,6 +12,7 @@ from app.models.driver_location import DriverLocation
 from app.schemas.gps_log import CurrentLocationPing, GpsPing, GpsLogResponse
 from app.core.permissions import get_driver_profile, require_role
 from app.enums import AccountRole
+from app.services.eta_service import record_eta_prediction
 
 router = APIRouter()
 
@@ -66,7 +67,12 @@ def update_current_location( payload: CurrentLocationPing, db: Session = Depends
 
 
 @router.post("", response_model=GpsLogResponse, status_code=status.HTTP_201_CREATED)
-def log_gps_ping(payload: GpsPing, db: Session = Depends(get_db), current_driver: Account = Depends(require_role(AccountRole.DRIVER)),):
+def log_gps_ping(
+  payload: GpsPing,
+  background_tasks: BackgroundTasks,
+  db: Session = Depends(get_db),
+  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+):
 
   trip = db.query(Trip).filter(Trip.trip_id == payload.trip_id).first()
   if trip is None:
@@ -98,6 +104,7 @@ def log_gps_ping(payload: GpsPing, db: Session = Depends(get_db), current_driver
   db.add(gps_log)
   db.commit()
   db.refresh(gps_log)
+  background_tasks.add_task(record_eta_prediction, trip.trip_id, gps_log.gps_log_id)
   return gps_log
 
 

@@ -27,7 +27,7 @@ def close_expired_trips() -> int:
       if departed.tzinfo is None:
         departed = departed.replace(tzinfo=timezone.utc)
       deadline = departed + TRIP_MAX_DURATION
-      complete_trip(db, trip, deadline)
+      complete_trip(db, trip, deadline, completion_reason="auto")
       record_automatic_completion(db, trip, deadline)
     if expired_trips:
       db.commit()

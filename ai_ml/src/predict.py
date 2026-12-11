@@ -21,8 +21,11 @@ from app.services.eta_prediction import EtaEstimate, predict_eta as _predict_eta
 def predict_eta(
   sample: dict[str, Any],
   model_path: Path = DEFAULT_MODEL_PATH,
-) -> EtaEstimate | None:
-  return _predict_eta(sample, model_path)
+) -> EtaEstimate:
+  try:
+    return _predict_eta(sample, model_path)
+  except ValueError:
+    return EtaEstimate(None, "unavailable")
 
 
 if __name__ == "__main__":

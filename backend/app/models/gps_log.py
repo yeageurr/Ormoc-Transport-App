@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import DateTime, Numeric, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, Index, Numeric, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
@@ -11,6 +11,9 @@ if TYPE_CHECKING:
 
 class GpsLog(Base):
   __tablename__ = "gps_logs"
+  __table_args__ = (
+    Index("ix_gps_logs_trip_id_recorded_at", "trip_id", "recorded_at"),
+  )
 
   gps_log_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
   trip_id: Mapped[int] = mapped_column(ForeignKey("trips.trip_id"), nullable=False)
@@ -22,3 +25,4 @@ class GpsLog(Base):
 
   # Relationships
   trip: Mapped["Trip"] = relationship(back_populates="gps_logs")
+  eta_predictions: Mapped[list["EtaPrediction"]] = relationship(back_populates="gps_log")
