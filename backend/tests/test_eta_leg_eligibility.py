@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 import pytest
+import pandas as pd
 
 from ai_ml.src.leg_eligibility import (
     EligibilityThresholds,
@@ -8,6 +9,7 @@ from ai_ml.src.leg_eligibility import (
     summarize_legs,
     write_manifest,
 )
+from ai_ml.src.train_model import LEG_METADATA_COLUMNS, _validate_export_eligibility
 
 
 def leg(trip_id: int, **overrides):
@@ -93,3 +95,69 @@ def test_manifest_records_summary_and_validates_csv_row_count(tmp_path):
 def test_manifest_is_required(tmp_path):
     with pytest.raises(ValueError, match="required but missing"):
         load_and_validate_manifest(tmp_path / "missing.json", csv_row_count=0)
+
+
+def _export_rows(route_counts):
+    records = []
+    trip_id = 1
+    for route_key, count in route_counts.items():
+        for _ in range(count):
+            records.append({
+                "trip_id": trip_id,
+                "route_key": route_key,
+                "is_complete": True,
+                "time_arrived": "2026-12-01T08:30:00+00:00",
+                "completion_reason": "driver",
+                "is_test": False,
+                "duration_minutes": 30,
+                "gps_ping_count": 10,
+                "matched_ping_count": 10,
+            })
+            trip_id += 1
+    return pd.DataFrame(records, columns=("trip_id", *LEG_METADATA_COLUMNS))
+
+
+def _export_manifest(route_counts, eligible_leg_count):
+    return {
+        "thresholds": {
+            "min_minutes": 3,
+            "max_minutes": 180,
+            "min_pings": 10,
+            "min_matched_pings": 10,
+        },
+        "eligible_leg_count": eligible_leg_count,
+        "eligible_legs_per_route": route_counts,
+    }
+
+
+def test_export_eligibility_accepts_manifest_zero_count_route_absent_from_csv():
+    raw = _export_rows({"2: Albuera": 8})
+    manifest = _export_manifest({"2: Albuera": 8, "6: Montebello": 0}, 8)
+
+    filtered = _validate_export_eligibility(raw, manifest)
+
+    assert len(filtered) == 8
+
+
+def test_export_eligibility_still_rejects_nonzero_route_count_mismatch():
+    raw = _export_rows({"2: Albuera": 8})
+    manifest = _export_manifest({"2: Albuera": 7}, 8)
+
+    with pytest.raises(ValueError, match="route counts do not match"):
+        _validate_export_eligibility(raw, manifest)
+
+
+def test_export_eligibility_rejects_nonzero_route_missing_from_manifest():
+    raw = _export_rows({"2: Albuera": 1})
+    manifest = _export_manifest({}, 1)
+
+    with pytest.raises(ValueError, match="route counts do not match"):
+        _validate_export_eligibility(raw, manifest)
+
+
+def test_export_eligibility_rejects_nonzero_route_missing_from_csv():
+    raw = _export_rows({})
+    manifest = _export_manifest({"2: Albuera": 1}, 0)
+
+    with pytest.raises(ValueError, match="route counts do not match"):
+        _validate_export_eligibility(raw, manifest)

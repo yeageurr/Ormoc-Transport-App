@@ -76,6 +76,13 @@ LEG_METADATA_COLUMNS = (
 )
 
 
+def _normalize_route_counts(route_counts: object) -> object:
+    """Treat an omitted route and an explicit zero-eligible route as equal."""
+    if not isinstance(route_counts, dict):
+        return route_counts
+    return {route: count for route, count in route_counts.items() if count != 0}
+
+
 def _validate_export_eligibility(
     raw: pd.DataFrame,
     manifest: dict[str, object],
@@ -114,7 +121,9 @@ def _validate_export_eligibility(
             f"manifest={manifest.get('eligible_leg_count')}, "
             f"csv={summary['eligible_leg_count']}. Re-export the training data."
         )
-    if summary["eligible_legs_per_route"] != manifest.get("eligible_legs_per_route"):
+    if _normalize_route_counts(summary["eligible_legs_per_route"]) != _normalize_route_counts(
+        manifest.get("eligible_legs_per_route")
+    ):
         raise ValueError(
             "Eligibility manifest route counts do not match the CSV. Re-export the training data."
         )
