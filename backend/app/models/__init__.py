@@ -8,6 +8,7 @@ from app.models.trip import Trip
 from app.models.gps_log import GpsLog
 from app.models.driver_location import DriverLocation
 from app.models.driver_presence import DriverPresence
+from app.models.driver_availability_request import DriverAvailabilityRequest
 from app.models.notification import Notification
 from app.models.geofence_event import GeofenceEvent
 from app.models.audit_log import AuditLog
@@ -32,6 +33,7 @@ __all__ = [
   "GpsLog",
   "DriverLocation",
   "DriverPresence",
+  "DriverAvailabilityRequest",
   "Notification",
   "GeofenceEvent",
   "AuditLog",
