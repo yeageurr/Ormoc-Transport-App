@@ -1,4 +1,4 @@
-from sqlalchemy import func, text, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -9,7 +9,10 @@ from app.models.driver_availability_request import DriverAvailabilityRequest
 from app.models.driver_presence import DriverPresence
 from app.models.trip import Trip
 from app.models.user import User
-from app.schemas.driver_availability_request import DriverAvailabilityRequestResponse
+from app.schemas.driver_availability_request import (
+  DriverAvailabilityRequestResponded,
+  DriverAvailabilityRequestResponse,
+)
 
 
 DRIVER_ACTIVE_WINDOW_MINUTES = 2
@@ -22,6 +25,8 @@ TRIP_IN_PROGRESS_DETAIL = "Driver has a trip in progress."
 NO_PREVIOUS_TRIP_DETAIL = "Driver has no previous trip to determine a route."
 ALREADY_ASKED_DETAIL = "Driver already has an unexpired availability request."
 REQUEST_RACE_DETAIL = "An availability request was created concurrently; please refresh and try again."
+RESPONSE_ALREADY_ANSWERED_DETAIL = "This availability request was already answered or has expired."
+RESPONSE_EXPIRED_DETAIL = "This availability request has expired."
 
 PENDING_REQUEST_UNIQUE_INDEX = "uq_driver_availability_requests_pending_driver"
 
@@ -65,6 +70,92 @@ def _is_pending_request_unique_violation(error: IntegrityError) -> bool:
   original = getattr(error, "orig", None)
   diagnostic = getattr(original, "diag", None)
   return getattr(diagnostic, "constraint_name", None) == PENDING_REQUEST_UNIQUE_INDEX
+
+
+def _build_response_update(request_id: int, driver_id: int, action: str):
+  statement = (
+    update(DriverAvailabilityRequest)
+    .where(
+      DriverAvailabilityRequest.request_id == request_id,
+      DriverAvailabilityRequest.driver_id == driver_id,
+      DriverAvailabilityRequest.status == "pending",
+      DriverAvailabilityRequest.expires_at > func.now(),
+    )
+    .values(
+      status="confirmed" if action == "confirm" else "declined",
+      responded_at=func.now(),
+    )
+    .returning(
+      DriverAvailabilityRequest.request_id,
+      DriverAvailabilityRequest.status,
+      DriverAvailabilityRequest.responded_at,
+      DriverAvailabilityRequest.expires_at,
+    )
+  )
+  if action == "confirm":
+    no_trip_in_progress = ~select(Trip.trip_id).where(
+      Trip.driver_id == driver_id,
+      Trip.is_complete.is_(False),
+    ).exists()
+    statement = statement.where(no_trip_in_progress)
+  return statement
+
+
+def respond_to_driver_availability_request(
+  db: Session,
+  *,
+  request_id: int,
+  driver_id: int,
+  action: str,
+) -> DriverAvailabilityRequestResponded:
+  result = db.execute(_build_response_update(request_id, driver_id, action))
+  updated = result.first()
+  if updated is not None:
+    db.commit()
+    return DriverAvailabilityRequestResponded(
+      request_id=updated.request_id,
+      status=updated.status,
+      responded_at=updated.responded_at,
+      expires_at=updated.expires_at,
+    )
+
+  request = (
+    db.query(DriverAvailabilityRequest)
+    .filter(DriverAvailabilityRequest.request_id == request_id)
+    .first()
+  )
+  if request is None or request.driver_id != driver_id:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail="Availability request not found.",
+    )
+  if request.status != "pending":
+    raise HTTPException(
+      status_code=status.HTTP_409_CONFLICT,
+      detail=RESPONSE_ALREADY_ANSWERED_DETAIL,
+    )
+
+  expired_request = (
+    db.query(DriverAvailabilityRequest)
+    .filter(
+      DriverAvailabilityRequest.request_id == request_id,
+      DriverAvailabilityRequest.expires_at <= func.now(),
+    )
+    .first()
+  )
+  if expired_request is not None:
+    raise HTTPException(
+      status_code=status.HTTP_409_CONFLICT,
+      detail=RESPONSE_EXPIRED_DETAIL,
+    )
+
+  if action == "confirm":
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=TRIP_IN_PROGRESS_DETAIL)
+
+  raise HTTPException(
+    status_code=status.HTTP_409_CONFLICT,
+    detail="Availability request could not be updated. Please refresh and try again.",
+  )
 
 
 def ask_driver_availability(
