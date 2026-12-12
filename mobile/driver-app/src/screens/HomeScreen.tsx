@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { getTripLogs, type DriverTrip } from '@/api/tripsAPI';
 import { getPassengerQueueCount } from '@/api/passengerQueueAPI';
+import { sendHeartbeat } from '@/api/presenceAPI';
 import { NotificationBell } from '@/components/NotificationCenter';
 import { useAuth } from '@/hooks/useAuth';
 import { useDriverPassengerQueueUpdates } from '@/hooks/useWebsocket';
@@ -41,6 +42,15 @@ export default function HomeScreen() {
       setPassengerQueueCount(await getPassengerQueueCount());
     } catch {
       setPassengerQueueCount(null);
+    }
+  }, []);
+
+  const sendPresence = useCallback(async () => {
+    if (AppState.currentState !== 'active') return;
+    try {
+      await sendHeartbeat();
+    } catch {
+      // Presence is best-effort; a failed heartbeat is ignored.
     }
   }, []);
 
@@ -92,9 +102,14 @@ export default function HomeScreen() {
     void loadTrips();
     void loadPassengerQueueCount();
     void checkGpsStatus();
+    void sendPresence();
     const refreshQueueCount = setInterval(() => void loadPassengerQueueCount(), 15_000);
-    return () => clearInterval(refreshQueueCount);
-  }, [checkGpsStatus, loadPassengerQueueCount, loadTrips]));
+    const heartbeat = setInterval(() => void sendPresence(), 15_000);
+    return () => {
+      clearInterval(refreshQueueCount);
+      clearInterval(heartbeat);
+    };
+  }, [checkGpsStatus, loadPassengerQueueCount, loadTrips, sendPresence]));
 
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
