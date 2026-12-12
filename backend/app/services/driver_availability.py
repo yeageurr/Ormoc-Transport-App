@@ -1,4 +1,4 @@
-from sqlalchemy import func, select, text, update
+from sqlalchemy import and_, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -7,9 +7,11 @@ from fastapi import HTTPException, status
 from app.enums import AccountRole, AccountStatus
 from app.models.driver_availability_request import DriverAvailabilityRequest
 from app.models.driver_presence import DriverPresence
+from app.models.route import Route
 from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.driver_availability_request import (
+  RouteAvailabilityResponse,
   DriverAvailabilityRequestResponded,
   DriverAvailabilityRequestResponse,
 )
@@ -156,6 +158,35 @@ def respond_to_driver_availability_request(
     status_code=status.HTTP_409_CONFLICT,
     detail="Availability request could not be updated. Please refresh and try again.",
   )
+
+
+def _build_route_availability_statement():
+  count_distinct_drivers = func.count(
+    func.distinct(DriverAvailabilityRequest.driver_id)
+  ).label("available_count")
+  return (
+    select(Route.route_id, count_distinct_drivers)
+    .select_from(Route)
+    .outerjoin(
+      DriverAvailabilityRequest,
+      and_(
+        DriverAvailabilityRequest.route_id == Route.route_id,
+        DriverAvailabilityRequest.status == "confirmed",
+        DriverAvailabilityRequest.expires_at > func.now(),
+      ),
+    )
+    .where(Route.is_active.is_(True))
+    .group_by(Route.route_id)
+    .order_by(Route.route_id)
+  )
+
+
+def get_route_availability_counts(db: Session):
+  rows = db.execute(_build_route_availability_statement()).all()
+  return [
+    RouteAvailabilityResponse(route_id=route_id, available_count=available_count)
+    for route_id, available_count in rows
+  ]
 
 
 def ask_driver_availability(

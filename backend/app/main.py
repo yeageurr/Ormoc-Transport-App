@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
-from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability
+from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability
 from app.websocket import ws_router
 from app.core.exceptions import register_exception_handlers
 from app.jobs.auto_end_trips import run_trip_auto_end_job
@@ -79,3 +79,4 @@ app.include_router(terminals.router, prefix="/terminals", tags=["terminals"])
 app.include_router(routes.router, prefix="/routes", tags=["routes"])
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(commuter.router, prefix="/public", tags=["commuter public data"])
+app.include_router(commuter_availability.router, prefix="/public", tags=["commuter availability"])

@@ -25,3 +25,8 @@ class DriverAvailabilityRequestResponded(BaseModel):
   status: Literal["confirmed", "declined"]
   responded_at: datetime
   expires_at: datetime
+
+
+class RouteAvailabilityResponse(BaseModel):
+  route_id: int
+  available_count: int
