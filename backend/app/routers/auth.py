@@ -40,6 +40,21 @@ from app.services.account_activity_email import notify_password_changed
 
 router = APIRouter()
 PASSWORD_RECOVERY_ROLES = (AccountRole.DRIVER, AccountRole.ADMIN)
+ACCESS_TOKEN_COOKIE_KEY = "access_token"
+ACCESS_TOKEN_COOKIE_PATH = "/"
+ACCESS_TOKEN_COOKIE_HTTPONLY = True
+ACCESS_TOKEN_COOKIE_SAMESITE = "none"
+ACCESS_TOKEN_COOKIE_SECURE = True
+
+
+def _delete_access_token_cookie(response: Response) -> None:
+  response.delete_cookie(
+    key=ACCESS_TOKEN_COOKIE_KEY,
+    path=ACCESS_TOKEN_COOKIE_PATH,
+    httponly=ACCESS_TOKEN_COOKIE_HTTPONLY,
+    samesite=ACCESS_TOKEN_COOKIE_SAMESITE,
+    secure=ACCESS_TOKEN_COOKIE_SECURE,
+  )
 
 
 def _verification_query(db: Session, destination: PasswordResetCodeRequest | PasswordResetCodeVerify):
@@ -170,12 +185,12 @@ def login(credentials: LoginRequest, response: Response, db: Session = Depends(g
   token = create_access_token(account_id=account.account_id, role=account.role)
 
   response.set_cookie(
-    key="access_token",
+    key=ACCESS_TOKEN_COOKIE_KEY,
     value=f"Bearer {token}",
-    httponly=True,
-    samesite="none",
-    secure=True,
-    path="/"
+    httponly=ACCESS_TOKEN_COOKIE_HTTPONLY,
+    samesite=ACCESS_TOKEN_COOKIE_SAMESITE,
+    secure=ACCESS_TOKEN_COOKIE_SECURE,
+    path=ACCESS_TOKEN_COOKIE_PATH
   )
 
   # 2. Return account payload needed by AuthContext state
@@ -351,7 +366,7 @@ def verify_admin_email_change(
 
 @router.post("/logout")
 def logout(response: Response):
-  response.delete_cookie(key="access_token", path="/")
+  _delete_access_token_cookie(response)
   return {"detail": "Logged out successfully"}
 
 
@@ -495,7 +510,7 @@ def complete_password_reset(payload: PasswordResetComplete, request: Request, re
   log_action(db, account.account_id, AuditAction.UPDATE, "accounts", account.account_id, f"Reset driver password with {reset_channel} OTP")
   if recipient:
     notify_password_changed(account, request, recipient)
-  response.delete_cookie(key="access_token", path="/")
+  _delete_access_token_cookie(response)
   return {"detail": "Password reset successfully. Please sign in with your new password."}
 
 
@@ -560,7 +575,7 @@ def reset_password(payload: ResetPasswordRequest, request: Request, response: Re
     "Reset account password by email verification",
   )
   notify_password_changed(account, request)
-  response.delete_cookie(key="access_token", path="/")
+  _delete_access_token_cookie(response)
   return {"detail": "Password reset successfully. Please sign in with your new password."}
 
 
