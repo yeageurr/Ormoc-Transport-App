@@ -26,7 +26,7 @@ export default function Sidebar({ onOpenLogout, isOpen, onClose }) {
       )}
       <aside className={`fixed inset-y-0 left-0 z-50 flex h-dvh w-[min(84vw,300px)] shrink-0 flex-col justify-between bg-[#A9E4FF] px-2.5 pb-3 pt-4 shadow-[8px_0_28px_rgba(10,44,63,0.16)] transition-transform duration-200 ease-out min-[761px]:static min-[761px]:z-auto min-[761px]:h-full min-[761px]:w-[264px] min-[761px]:translate-x-0 min-[761px]:shadow-none ${isOpen ? "translate-x-0" : "-translate-x-full"}`}>
         <div>
-          <NavLink to="/users" onClick={onClose} className="mb-7 mt-4 flex h-24 items-center justify-center gap-3.5 rounded-lg">
+          <NavLink to="/dashboard" onClick={onClose} className="mb-7 mt-4 flex h-24 items-center justify-center gap-3.5 rounded-lg">
             <img className="h-max w-[62px] object-contain" src={ormocDriverMark} alt="Ormoc City transport logo" />
             <div>
               <strong className="block text-[28px] leading-[1.05] text-[#091c26]">OTA</strong>
