@@ -6,10 +6,11 @@ from app.database import get_db
 from app.enums import AccountRole
 from app.models.account import Account
 from app.schemas.driver_availability_request import (
+  AdminAvailabilityOverview,
   DriverAvailabilityRequestCreate,
   DriverAvailabilityRequestResponse,
 )
-from app.services.driver_availability import ask_driver_availability
+from app.services.driver_availability import ask_driver_availability, get_driver_availability_overview
 
 
 router = APIRouter()
@@ -30,3 +31,11 @@ def create_driver_availability_request(
     driver_id=payload.driver_id,
     admin_account_id=admin.account_id,
   )
+
+
+@router.get("/overview", response_model=AdminAvailabilityOverview)
+def get_availability_overview(
+  db: Session = Depends(get_db),
+  admin: Account = Depends(require_role(AccountRole.ADMIN)),
+) -> AdminAvailabilityOverview:
+  return get_driver_availability_overview(db)

@@ -1,16 +1,19 @@
-from sqlalchemy import and_, func, select, text, update
+from sqlalchemy import and_, case, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 from fastapi import HTTPException, status
 
 from app.enums import AccountRole, AccountStatus
+from app.models.account import Account
 from app.models.driver_availability_request import DriverAvailabilityRequest
 from app.models.driver_presence import DriverPresence
 from app.models.route import Route
 from app.models.trip import Trip
 from app.models.user import User
 from app.schemas.driver_availability_request import (
+  AdminAvailabilityDriver,
+  AdminAvailabilityOverview,
   RouteAvailabilityResponse,
   DriverAvailabilityRequestResponded,
   DriverAvailabilityRequestResponse,
@@ -31,6 +34,7 @@ RESPONSE_ALREADY_ANSWERED_DETAIL = "This availability request was already answer
 RESPONSE_EXPIRED_DETAIL = "This availability request has expired."
 
 PENDING_REQUEST_UNIQUE_INDEX = "uq_driver_availability_requests_pending_driver"
+AVAILABILITY_OVERVIEW_REQUEST_WINDOW_HOURS = 24
 
 
 def _expire_stale_pending_statement(driver_id: int):
@@ -187,6 +191,165 @@ def get_route_availability_counts(db: Session):
     RouteAvailabilityResponse(route_id=route_id, available_count=available_count)
     for route_id, available_count in rows
   ]
+
+
+def _build_active_availability_drivers_statement():
+  active_cutoff = func.now() - text(f"INTERVAL '{DRIVER_ACTIVE_WINDOW_MINUTES} minutes'")
+  return (
+    select(
+      User.user_id,
+      User.driver_id,
+      User.first_name,
+      User.last_name,
+      DriverPresence.last_seen_at,
+    )
+    .select_from(User)
+    .join(Account, Account.account_id == User.account_id)
+    .join(DriverPresence, DriverPresence.driver_id == User.user_id)
+    .where(
+      Account.role == AccountRole.DRIVER,
+      Account.status == AccountStatus.ACTIVE,
+      DriverPresence.last_seen_at >= active_cutoff,
+    )
+    .order_by(User.user_id)
+  )
+
+
+def _build_in_progress_driver_ids_statement(driver_ids: list[int]):
+  return (
+    select(Trip.driver_id)
+    .where(Trip.driver_id.in_(driver_ids), Trip.is_complete.is_(False))
+    .distinct()
+    .order_by(Trip.driver_id)
+  )
+
+
+def _build_latest_trip_routes_statement(driver_ids: list[int]):
+  return (
+    select(Trip.driver_id, Trip.route_id)
+    .where(Trip.driver_id.in_(driver_ids))
+    .distinct(Trip.driver_id)
+    .order_by(Trip.driver_id, Trip.time_departed.desc(), Trip.trip_id.desc())
+  )
+
+
+def _build_latest_availability_requests_statement(driver_ids: list[int]):
+  request_status = case(
+    (
+      and_(
+        DriverAvailabilityRequest.status.in_(("pending", "confirmed")),
+        DriverAvailabilityRequest.expires_at <= func.now(),
+      ),
+      "expired",
+    ),
+    else_=DriverAvailabilityRequest.status,
+  ).label("request_status")
+  request_window_start = func.now() - text(
+    f"INTERVAL '{AVAILABILITY_OVERVIEW_REQUEST_WINDOW_HOURS} hours'"
+  )
+  return (
+    select(
+      DriverAvailabilityRequest.driver_id,
+      request_status,
+      DriverAvailabilityRequest.expires_at,
+    )
+    .where(
+      DriverAvailabilityRequest.driver_id.in_(driver_ids),
+      DriverAvailabilityRequest.created_at >= request_window_start,
+      DriverAvailabilityRequest.created_at <= func.now(),
+    )
+    .distinct(DriverAvailabilityRequest.driver_id)
+    .order_by(
+      DriverAvailabilityRequest.driver_id,
+      DriverAvailabilityRequest.created_at.desc(),
+      DriverAvailabilityRequest.request_id.desc(),
+    )
+  )
+
+
+def _assemble_driver_availability_overview(
+  active_drivers: list[dict],
+  in_progress_driver_ids: set[int],
+  route_id_by_driver: dict[int, int],
+  latest_request_by_driver: dict[int, dict],
+  routes: list[RouteAvailabilityResponse],
+) -> AdminAvailabilityOverview:
+  drivers = []
+  for driver in active_drivers:
+    user_id = driver["user_id"]
+    route_id = route_id_by_driver.get(user_id)
+    request = latest_request_by_driver.get(user_id)
+    request_status = request["request_status"] if request else None
+    request_expires_at = request["request_expires_at"] if request else None
+    on_trip = user_id in in_progress_driver_ids
+
+    if on_trip:
+      blocked_reason = "trip_in_progress"
+    elif route_id is None:
+      blocked_reason = "no_previous_trip"
+    elif request_status == "pending":
+      blocked_reason = "request_pending"
+    else:
+      blocked_reason = None
+
+    drivers.append(
+      AdminAvailabilityDriver(
+        user_id=user_id,
+        driver_code=driver["driver_code"],
+        name=f"{driver['first_name']} {driver['last_name']}",
+        route_id=route_id,
+        last_seen_at=driver["last_seen_at"],
+        on_trip=on_trip,
+        request_status=request_status,
+        request_expires_at=request_expires_at,
+        can_ask=blocked_reason is None,
+        ask_blocked_reason=blocked_reason,
+      )
+    )
+  return AdminAvailabilityOverview(drivers=drivers, routes=routes)
+
+
+def get_driver_availability_overview(db: Session) -> AdminAvailabilityOverview:
+  active_rows = db.execute(_build_active_availability_drivers_statement()).all()
+  active_drivers = [
+    {
+      "user_id": row.user_id,
+      "driver_code": row.driver_id,
+      "first_name": row.first_name,
+      "last_name": row.last_name,
+      "last_seen_at": row.last_seen_at,
+    }
+    for row in active_rows
+  ]
+  driver_ids = [driver["user_id"] for driver in active_drivers]
+
+  in_progress_driver_ids = set()
+  route_id_by_driver = {}
+  latest_request_by_driver = {}
+  if driver_ids:
+    in_progress_driver_ids = {
+      row.driver_id
+      for row in db.execute(_build_in_progress_driver_ids_statement(driver_ids)).all()
+    }
+    route_id_by_driver = {
+      row.driver_id: row.route_id
+      for row in db.execute(_build_latest_trip_routes_statement(driver_ids)).all()
+    }
+    latest_request_by_driver = {
+      row.driver_id: {
+        "request_status": row.request_status,
+        "request_expires_at": row.expires_at,
+      }
+      for row in db.execute(_build_latest_availability_requests_statement(driver_ids)).all()
+    }
+
+  return _assemble_driver_availability_overview(
+    active_drivers,
+    in_progress_driver_ids,
+    route_id_by_driver,
+    latest_request_by_driver,
+    get_route_availability_counts(db),
+  )
 
 
 def ask_driver_availability(
