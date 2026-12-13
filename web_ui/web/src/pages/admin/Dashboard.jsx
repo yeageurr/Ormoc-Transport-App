@@ -145,10 +145,12 @@ export default function Dashboard() {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <Toast toast={toast} onDismiss={() => setToast(null)} />
-      <PageHeader title="Dashboard" onRefresh={refreshOverview} isRefreshing={isRefreshing} />
+      <div className="[&_h1]:!text-slate-800">
+        <PageHeader title="Dashboard" onRefresh={refreshOverview} isRefreshing={isRefreshing} />
+      </div>
 
       {routes.length > 0 && (
-        <div className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="mb-6 grid grid-cols-1 gap-3 [&_span]:!text-slate-800 sm:grid-cols-2 xl:grid-cols-3">
           {routes.map((route) => (
             <StatCard
               key={route.route_id}
