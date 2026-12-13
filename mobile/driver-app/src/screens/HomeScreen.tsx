@@ -1,13 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
+import axios from 'axios';
 import * as Location from 'expo-location';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, AppState, Pressable, RefreshControl, ScrollView, StatusBar, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { respondToAvailabilityRequest, type AvailabilityRequestAction } from '@/api/availabilityAPI';
 import { getTripLogs, type DriverTrip } from '@/api/tripsAPI';
 import { getPassengerQueueCount } from '@/api/passengerQueueAPI';
-import { sendHeartbeat } from '@/api/presenceAPI';
+import { sendHeartbeat, type PendingAvailabilityRequest } from '@/api/presenceAPI';
 import { NotificationBell } from '@/components/NotificationCenter';
 import { useAuth } from '@/hooks/useAuth';
 import { useDriverPassengerQueueUpdates } from '@/hooks/useWebsocket';
@@ -24,6 +26,9 @@ export default function HomeScreen() {
   const [passengerQueueCount, setPassengerQueueCount] = useState<number | null>(null);
   const [gpsStatus, setGpsStatus] = useState<GpsStatus>('checking');
   const [refreshing, setRefreshing] = useState(false);
+  const [pendingAvailabilityRequest, setPendingAvailabilityRequest] = useState<PendingAvailabilityRequest | null>(null);
+  const [respondingToAvailabilityRequest, setRespondingToAvailabilityRequest] = useState(false);
+  const respondingToAvailabilityRequestRef = useRef(false);
 
   const loadTrips = useCallback(async (showLoader = true) => {
     if (showLoader) setIsLoadingTrips(true);
@@ -48,11 +53,46 @@ export default function HomeScreen() {
   const sendPresence = useCallback(async () => {
     if (AppState.currentState !== 'active') return;
     try {
-      await sendHeartbeat();
+      const response = await sendHeartbeat();
+      setPendingAvailabilityRequest(response.pending_request);
     } catch {
       // Presence is best-effort; a failed heartbeat is ignored.
     }
   }, []);
+
+  const handleAvailabilityResponse = useCallback(async (action: AvailabilityRequestAction) => {
+    if (!pendingAvailabilityRequest || respondingToAvailabilityRequestRef.current) return;
+
+    respondingToAvailabilityRequestRef.current = true;
+    setRespondingToAvailabilityRequest(true);
+    try {
+      await respondToAvailabilityRequest(pendingAvailabilityRequest.request_id, action);
+      setPendingAvailabilityRequest(null);
+      await sendPresence();
+      Alert.alert(
+        'Availability response sent',
+        action === 'confirm'
+          ? 'The admin has been informed that you are heading back to the terminal.'
+          : 'The admin has been informed that you are not available.',
+      );
+    } catch (error) {
+      if (axios.isAxiosError<{ error?: { message?: string } }>(error)) {
+        const responseStatus = error.response?.status;
+        if (responseStatus === 404 || responseStatus === 409) {
+          setPendingAvailabilityRequest(null);
+          Alert.alert(
+            'Availability request',
+            error.response?.data?.error?.message || 'This request is no longer available.',
+          );
+          return;
+        }
+      }
+      Alert.alert('Availability request', 'Could not send your answer. Please try again.');
+    } finally {
+      respondingToAvailabilityRequestRef.current = false;
+      setRespondingToAvailabilityRequest(false);
+    }
+  }, [pendingAvailabilityRequest, sendPresence]);
 
   useDriverPassengerQueueUpdates(useCallback((count: number) => {
     setPassengerQueueCount(count);
@@ -164,6 +204,49 @@ export default function HomeScreen() {
         </View>
 
         <View style={styles.dashboardBody}>
+          {pendingAvailabilityRequest && (
+            <View style={styles.availabilityCard}>
+              <Text style={styles.availabilityTitle}>Availability request</Text>
+              <Text style={styles.availabilityMessage}>The admin is asking if you are heading back to the terminal.</Text>
+              <Text style={styles.availabilityExpiry}>{formatAvailabilityExpiry(pendingAvailabilityRequest.expires_at)}</Text>
+              <View style={styles.availabilityActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={respondingToAvailabilityRequest}
+                  onPress={() => void handleAvailabilityResponse('confirm')}
+                  style={({ pressed }) => [
+                    styles.availabilityButton,
+                    styles.availabilityConfirmButton,
+                    pressed && !respondingToAvailabilityRequest && styles.pressed,
+                    respondingToAvailabilityRequest && styles.availabilityButtonDisabled,
+                  ]}
+                >
+                  {respondingToAvailabilityRequest ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Text style={styles.availabilityConfirmText}>Heading back to the terminal</Text>
+                  )}
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  disabled={respondingToAvailabilityRequest}
+                  onPress={() => void handleAvailabilityResponse('decline')}
+                  style={({ pressed }) => [
+                    styles.availabilityButton,
+                    styles.availabilityDeclineButton,
+                    pressed && !respondingToAvailabilityRequest && styles.pressed,
+                    respondingToAvailabilityRequest && styles.availabilityButtonDisabled,
+                  ]}
+                >
+                  <Text style={styles.availabilityDeclineText}>Not available</Text>
+                </Pressable>
+              </View>
+              {respondingToAvailabilityRequest && (
+                <Text style={styles.availabilitySending}>Sending your answer…</Text>
+              )}
+            </View>
+          )}
+
           <View style={styles.quickActions}>
             <QuickAction
               label={activeTrip ? 'View map' : 'Start Trip'}
@@ -287,6 +370,12 @@ function gpsStatusLabel(status: GpsStatus) {
   return 'Phone location is off · tap to enable';
 }
 
+function formatAvailabilityExpiry(expiresAt: string) {
+  const millisecondsRemaining = Date.parse(expiresAt) - Date.now();
+  if (!Number.isFinite(millisecondsRemaining) || millisecondsRemaining < 60_000) return 'Expires soon';
+  return `Expires in ${Math.floor(millisecondsRemaining / 60_000)} min`;
+}
+
 const POPPINS = {
   "Light": 'Poppins_300Light',
   "Regular": 'Poppins_400Regular',
@@ -309,6 +398,18 @@ const styles = StyleSheet.create({
   gpsDotInactive: { backgroundColor: '#FFC15E' },
   gpsStatusText: { color: '#C2E4DF', fontSize: 10 },
   dashboardBody: { paddingHorizontal: 10, paddingBottom: 10 },
+  availabilityCard: { marginTop: 12, padding: 12, borderRadius: 8, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#B8D9D5' },
+  availabilityTitle: { color: '#203D3B', fontSize: 15, fontWeight: '700' },
+  availabilityMessage: { marginTop: 4, color: '#435956', fontSize: 12 },
+  availabilityExpiry: { marginTop: 5, color: '#667A79', fontSize: 11, fontWeight: '600' },
+  availabilityActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  availabilityButton: { minHeight: 40, flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8, paddingVertical: 7, borderRadius: 6 },
+  availabilityConfirmButton: { backgroundColor: '#137B70' },
+  availabilityDeclineButton: { backgroundColor: '#F2F6F7', borderWidth: 1, borderColor: '#CBD7DC' },
+  availabilityButtonDisabled: { opacity: 0.6 },
+  availabilityConfirmText: { color: '#FFFFFF', fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  availabilityDeclineText: { color: '#29485A', fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  availabilitySending: { marginTop: 6, color: '#667A79', fontSize: 10, textAlign: 'center' },
   quickActions: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-around', marginVertical: 25 },
   quickAction: { flex: 1, alignItems: 'center', paddingHorizontal: 2 },
   quickActionIcon: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
