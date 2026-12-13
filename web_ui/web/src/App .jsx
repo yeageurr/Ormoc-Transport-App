@@ -11,6 +11,7 @@ import Users from "./pages/admin/Users"
 import AuditLogs from "./pages/admin/AuditLogs";
 import AdminAccount from "./pages/admin/AdminAccount";
 import Vehicles from "./pages/admin/Vehicles";
+import Dashboard from "./pages/admin/Dashboard";
 import LandingPage from "./pages/public/LandingPage";
 
 
@@ -31,6 +32,7 @@ function App() {
               </ProtectedRoute>
             }
           >
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/users" element={<Users />} />
             <Route path="/vehicles" element={<Vehicles />} />
             <Route path="/audit-logs" element={<AuditLogs />} />
