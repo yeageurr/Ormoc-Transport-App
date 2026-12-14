@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
 import { askDriverAvailability, getAvailabilityOverview } from "../../api/availabilityAPI";
+import { getDashboardTrips } from "../../api/dashboardTripsAPI";
 import { getRoutes } from "../../api/routesAPI";
+import TripsTable from "../../components/dashboard/TripsTable";
 import PageHeader from "../../components/ui/PageHeader";
 import StatCard from "../../components/ui/StatCard";
 import Toast from "../../components/ui/Toast";
@@ -56,19 +58,26 @@ function statusTone(driver) {
 export default function Dashboard() {
   setTitle("Dashboard");
   const [overview, setOverview] = useState(null);
+  const [tripData, setTripData] = useState(null);
   const [routeNames, setRouteNames] = useState({});
   const [isLoading, setIsLoading] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isTripsLoading, setIsTripsLoading] = useState(true);
+  const [isOverviewRefreshing, setIsOverviewRefreshing] = useState(false);
+  const [isTripsRefreshing, setIsTripsRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState(false);
+  const [tripsHasLoadError, setTripsHasLoadError] = useState("");
+  const [tripsRefreshError, setTripsRefreshError] = useState(false);
   const [toast, setToast] = useState(null);
   const [askingDriverIds, setAskingDriverIds] = useState(() => new Set());
   const requestCounter = useRef(0);
   const hasLoaded = useRef(false);
+  const tripsRequestCounter = useRef(0);
+  const hasLoadedTrips = useRef(false);
 
   const refreshOverview = useCallback(async () => {
     const requestId = requestCounter.current + 1;
     requestCounter.current = requestId;
-    if (hasLoaded.current) setIsRefreshing(true);
+    if (hasLoaded.current) setIsOverviewRefreshing(true);
     setRefreshError(false);
 
     try {
@@ -83,14 +92,47 @@ export default function Dashboard() {
     } finally {
       if (requestId === requestCounter.current) {
         setIsLoading(false);
-        setIsRefreshing(false);
+        setIsOverviewRefreshing(false);
       }
     }
   }, []);
 
+  const refreshTrips = useCallback(async () => {
+    const requestId = tripsRequestCounter.current + 1;
+    tripsRequestCounter.current = requestId;
+    if (hasLoadedTrips.current) setIsTripsRefreshing(true);
+    setTripsRefreshError(false);
+
+    try {
+      const data = await getDashboardTrips();
+      if (requestId !== tripsRequestCounter.current) return;
+      setTripData(data);
+      hasLoadedTrips.current = true;
+      setTripsHasLoadError("");
+      setTripsRefreshError(false);
+    } catch (error) {
+      if (requestId !== tripsRequestCounter.current) return;
+      if (!hasLoadedTrips.current) {
+        setTripsHasLoadError(error?.message || "Could not load trip information.");
+      } else {
+        setTripsRefreshError(true);
+      }
+    } finally {
+      if (requestId === tripsRequestCounter.current) {
+        setIsTripsLoading(false);
+        setIsTripsRefreshing(false);
+      }
+    }
+  }, []);
+
+  const refreshAll = useCallback(() => {
+    refreshOverview();
+    refreshTrips();
+  }, [refreshOverview, refreshTrips]);
+
   useEffect(() => {
     let isMounted = true;
-    const initialRefresh = window.setTimeout(refreshOverview, 0);
+    const initialRefresh = window.setTimeout(refreshAll, 0);
 
     getRoutes()
       .then((routes) => {
@@ -105,21 +147,22 @@ export default function Dashboard() {
       .catch(() => {});
 
     const interval = window.setInterval(() => {
-      if (!document.hidden) refreshOverview();
+      if (!document.hidden) refreshAll();
     }, REFRESH_INTERVAL_MS);
     const handleVisibilityChange = () => {
-      if (!document.hidden) refreshOverview();
+      if (!document.hidden) refreshAll();
     };
     document.addEventListener("visibilitychange", handleVisibilityChange);
 
     return () => {
       isMounted = false;
       requestCounter.current += 1;
+      tripsRequestCounter.current += 1;
       window.clearTimeout(initialRefresh);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [refreshOverview]);
+  }, [refreshAll, refreshOverview]);
 
   const handleAsk = async (driver) => {
     setAskingDriverIds((current) => new Set(current).add(driver.user_id));
@@ -141,12 +184,16 @@ export default function Dashboard() {
 
   const drivers = overview?.drivers || [];
   const routes = overview?.routes || [];
+  const outgoingTrips = tripData?.outgoing || [];
+  const incomingTrips = tripData?.incoming || [];
+  const recentTrips = tripData?.recent || [];
+  const isRefreshing = isOverviewRefreshing || isTripsRefreshing;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <Toast toast={toast} onDismiss={() => setToast(null)} />
       <div className="[&_h1]:!text-slate-800">
-        <PageHeader title="Dashboard" onRefresh={refreshOverview} isRefreshing={isRefreshing} />
+        <PageHeader title="Dashboard" onRefresh={refreshAll} isRefreshing={isRefreshing} />
       </div>
 
       {routes.length > 0 && (
@@ -162,7 +209,28 @@ export default function Dashboard() {
         </div>
       )}
 
-      <section className="flex min-h-0 flex-1 flex-col rounded-[5px] border border-[#a8d5e8] bg-white px-[10px] py-[7px]">
+      <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <TripsTable
+          title="Outgoing"
+          variant="outgoing"
+          trips={outgoingTrips}
+          emptyMessage="No trips heading out right now."
+          isLoading={isTripsLoading}
+          hasLoadError={tripsHasLoadError}
+          refreshError={tripsRefreshError}
+        />
+        <TripsTable
+          title="Incoming"
+          variant="incoming"
+          trips={incomingTrips}
+          emptyMessage={`No vehicles within ${tripData?.incoming_distance_meters} m of the terminal.`}
+          isLoading={isTripsLoading}
+          hasLoadError={tripsHasLoadError}
+          refreshError={tripsRefreshError}
+        />
+      </div>
+
+      <section className="flex flex-col rounded-[5px] border border-[#a8d5e8] bg-white px-[10px] py-[7px]">
         <div className="flex shrink-0 flex-wrap items-start justify-between gap-2 border-b border-[#e3edf1] px-[9px] py-3">
           <div>
             <h2 className="m-0 text-base font-semibold text-[#244659]">Active drivers</h2>
@@ -230,6 +298,18 @@ export default function Dashboard() {
           </div>
         )}
       </section>
+
+      <div className="mt-6">
+        <TripsTable
+          title="Recent trips"
+          variant="recent"
+          trips={recentTrips}
+          emptyMessage="No completed trips yet."
+          isLoading={isTripsLoading}
+          hasLoadError={tripsHasLoadError}
+          refreshError={tripsRefreshError}
+        />
+      </div>
     </div>
   );
 }

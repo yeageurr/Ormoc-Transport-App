@@ -1,0 +1,308 @@
+from datetime import datetime, timedelta, timezone
+from inspect import signature
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
+from app.database import get_db
+from app.enums import AccountRole, TripStatus
+from app.routers.dashboard_trips import read_dashboard_trips
+from app.schemas.dashboard_trips import DashboardTripsResponse
+from app.services.dashboard_trips import (
+  FRESH_SECONDS,
+  INCOMING_DISTANCE_METERS,
+  RECENT_LIMIT,
+  _assemble_dashboard_trips,
+  _build_latest_eta_statement,
+  _build_latest_gps_statement,
+  _build_live_trips_statement,
+  _build_recent_trips_statement,
+  _latest_eligible_eta_by_trip,
+  distance_to_bounding_box_meters,
+  get_dashboard_trips,
+)
+
+
+NOW = datetime(2026, 12, 14, 8, 0, tzinfo=timezone.utc)
+
+
+def _trip(
+  trip_id,
+  *,
+  status=TripStatus.RETURNING,
+  is_complete=False,
+  is_test=False,
+  time_departed=None,
+  time_arrived=None,
+  duration=18,
+  completion_reason=None,
+  latitude=11.005,
+  longitude=124.607,
+  recorded_at=None,
+):
+  origin = SimpleNamespace(
+    terminal_name="Ormoc Terminal",
+    min_latitude=11.0,
+    min_longitude=124.6,
+    max_latitude=11.01,
+    max_longitude=124.61,
+  )
+  destination = SimpleNamespace(name="Albuera")
+  route = SimpleNamespace(route_id=4, origin=origin, destination=destination)
+  vehicle = SimpleNamespace(plate_number=f"ABC{trip_id}", body_number=f"B{trip_id}")
+  trip = SimpleNamespace(
+    trip_id=trip_id,
+    status=status,
+    is_complete=is_complete,
+    is_test=is_test,
+    time_departed=time_departed or NOW - timedelta(minutes=12, seconds=24),
+    time_arrived=time_arrived,
+    trip_duration_minutes=duration,
+    completion_reason=completion_reason,
+    route_id=4,
+    route=route,
+    vehicle=vehicle,
+  )
+  ping = SimpleNamespace(
+    trip_id=trip_id,
+    gps_log_id=trip_id,
+    latitude=latitude,
+    longitude=longitude,
+    recorded_at=recorded_at or NOW - timedelta(seconds=10),
+  )
+  return trip, ping
+
+
+def _eta(
+  trip_id,
+  *,
+  predicted_at,
+  eta=7.5,
+  failure_reason=None,
+  source="trained_model",
+  prediction_id=None,
+):
+  return SimpleNamespace(
+    trip_id=trip_id,
+    prediction_id=prediction_id if prediction_id is not None else trip_id,
+    predicted_at=predicted_at,
+    predicted_eta_minutes=eta,
+    failure_reason=failure_reason,
+    source=source,
+  )
+
+
+def test_distance_to_bounding_box_handles_inside_border_outside_and_corner():
+  assert distance_to_bounding_box_meters(11.005, 124.605, 11.0, 124.6, 11.01, 124.61) == 0
+  assert distance_to_bounding_box_meters(11.0, 124.605, 11.0, 124.6, 11.01, 124.61) == 0
+  outside = distance_to_bounding_box_meters(10.9991, 124.605, 11.0, 124.6, 11.01, 124.61)
+  assert 95 <= outside <= 105
+  corner = distance_to_bounding_box_meters(10.999, 124.599, 11.0, 124.6, 11.01, 124.61)
+  assert corner > 100
+
+
+def test_assembly_includes_returning_trip_within_distance_and_excludes_far_trip():
+  near_trip, near_ping = _trip(1, latitude=10.9991)
+  far_trip, far_ping = _trip(2, latitude=10.9973)
+
+  result = _assemble_dashboard_trips(
+    [near_trip, far_trip], [], {1: near_ping, 2: far_ping}, {}, generated_at=NOW
+  )
+
+  assert [trip.trip_id for trip in result.incoming] == [1]
+  assert result.incoming[0].distance_to_terminal_meters == 100
+  assert result.outgoing == []
+
+
+def test_assembly_excludes_stale_ping_outgoing_trip_and_trip_without_ping_from_incoming():
+  stale_trip, stale_ping = _trip(1, latitude=11.0005, recorded_at=NOW - timedelta(seconds=FRESH_SECONDS + 1))
+  outgoing_trip, outgoing_ping = _trip(2, status=TripStatus.OUTGOING)
+  no_ping_trip, _ = _trip(3)
+
+  result = _assemble_dashboard_trips(
+    [stale_trip, outgoing_trip, no_ping_trip],
+    [],
+    {1: stale_ping, 2: outgoing_ping},
+    {},
+    generated_at=NOW,
+  )
+
+  assert result.incoming == []
+  assert [trip.trip_id for trip in result.outgoing] == [2]
+
+
+def test_test_trips_are_filtered_from_live_and_recent_lists():
+  test_outgoing, test_ping = _trip(1, status=TripStatus.OUTGOING, is_test=True)
+  test_returning, test_return_ping = _trip(2, is_test=True)
+  test_recent, _ = _trip(3, is_complete=True, is_test=True, time_arrived=NOW)
+
+  result = _assemble_dashboard_trips(
+    [test_outgoing, test_returning],
+    [test_recent],
+    {1: test_ping, 2: test_return_ping},
+    {},
+    generated_at=NOW,
+  )
+
+  assert result.outgoing == []
+  assert result.incoming == []
+  assert result.recent == []
+
+
+@pytest.mark.parametrize(
+  "prediction, expected",
+  [
+    (_eta(1, predicted_at=NOW - timedelta(seconds=FRESH_SECONDS + 1)), None),
+    (_eta(1, predicted_at=NOW, failure_reason="error"), None),
+    (_eta(1, predicted_at=NOW, source="unavailable"), None),
+    (_eta(1, predicted_at=None), None),
+    (_eta(1, predicted_at=NOW, eta=7.5), 7.5),
+  ],
+)
+def test_eta_is_returned_only_for_fresh_successful_prediction(prediction, expected):
+  trip, _ = _trip(1, status=TripStatus.OUTGOING)
+
+  result = _assemble_dashboard_trips([trip], [], {}, {1: prediction}, generated_at=NOW)
+
+  assert result.outgoing[0].eta_minutes == expected
+  assert "distance_to_terminal_meters" not in result.outgoing[0].model_dump()
+
+
+def test_newer_failed_or_unavailable_eta_does_not_hide_older_fresh_eligible_eta():
+  older_eligible = _eta(
+    1,
+    prediction_id=10,
+    predicted_at=NOW - timedelta(seconds=30),
+    eta=8.5,
+  )
+  newer_failed = _eta(
+    1,
+    prediction_id=12,
+    predicted_at=NOW - timedelta(seconds=5),
+    eta=None,
+    failure_reason="error",
+  )
+  newer_unavailable = _eta(
+    1,
+    prediction_id=11,
+    predicted_at=NOW - timedelta(seconds=10),
+    eta=None,
+    source="unavailable",
+  )
+
+  latest = _latest_eligible_eta_by_trip(
+    [newer_failed, newer_unavailable, older_eligible],
+    now=NOW,
+  )
+  trip, _ = _trip(1, status=TripStatus.OUTGOING)
+  result = _assemble_dashboard_trips([trip], [], {}, latest, generated_at=NOW)
+
+  assert latest[1] is older_eligible
+  assert result.outgoing[0].eta_minutes == 8.5
+
+
+def test_elapsed_minutes_is_rounded_to_one_decimal():
+  trip, _ = _trip(1, status=TripStatus.OUTGOING, time_departed=NOW - timedelta(minutes=12, seconds=24))
+
+  result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
+
+  assert result.outgoing[0].elapsed_minutes == 12.4
+
+
+def test_recent_trips_are_newest_first_limited_and_show_auto_ended():
+  trips = [
+    _trip(
+      trip_id,
+      is_complete=True,
+      time_arrived=NOW - timedelta(minutes=trip_id),
+      completion_reason="auto" if trip_id == 1 else "driver",
+    )[0]
+    for trip_id in range(1, RECENT_LIMIT + 3)
+  ]
+
+  result = _assemble_dashboard_trips([], trips, {}, {}, generated_at=NOW)
+
+  assert len(result.recent) == RECENT_LIMIT
+  assert [trip.trip_id for trip in result.recent] == list(range(1, RECENT_LIMIT + 1))
+  assert result.recent[0].auto_ended is True
+  assert result.recent[1].auto_ended is False
+  assert not hasattr(result.recent[0], "eta_minutes")
+  assert not hasattr(result.recent[0], "elapsed_minutes")
+
+
+def test_sql_builders_exclude_test_trips_select_latest_rows_and_limit_recent():
+  live_sql = " ".join(str(_build_live_trips_statement().compile(dialect=postgresql.dialect())).lower().split())
+  recent_sql = " ".join(str(_build_recent_trips_statement().compile(dialect=postgresql.dialect())).lower().split())
+  gps_sql = " ".join(str(_build_latest_gps_statement([1]).compile(dialect=postgresql.dialect())).lower().split())
+  eta_sql = " ".join(str(_build_latest_eta_statement([1]).compile(dialect=postgresql.dialect())).lower().split())
+
+  assert "trips.is_test is false" in live_sql
+  assert "trips.is_complete is false" in live_sql
+  assert "trips.status in" in live_sql
+  assert "trips.is_test is false" in recent_sql
+  assert "order by trips.time_arrived desc nulls last, trips.trip_id desc" in recent_sql
+  assert f"limit %(param_1)s" in recent_sql
+  assert _build_recent_trips_statement().compile(dialect=postgresql.dialect()).params["param_1"] == RECENT_LIMIT
+  assert "distinct on (gps_logs.trip_id)" in gps_sql
+  assert "order by gps_logs.trip_id, gps_logs.recorded_at desc, gps_logs.gps_log_id desc" in gps_sql
+  assert "eta_predictions.failure_reason is null" in eta_sql
+  assert "eta_predictions.source != %(source_1)s" in eta_sql
+  assert "eta_predictions.predicted_at is not null" in eta_sql
+  assert "eta_predictions.predicted_at >= now() - interval '120 seconds'" in eta_sql
+  assert "order by eta_predictions.trip_id, eta_predictions.predicted_at desc, eta_predictions.prediction_id desc" in eta_sql
+
+
+class FakeScalars:
+  def __init__(self, rows):
+    self.rows = rows
+
+  def unique(self):
+    return self
+
+  def all(self):
+    return self.rows
+
+
+class FakeResult:
+  def __init__(self, rows):
+    self.rows = rows
+
+  def scalars(self):
+    return FakeScalars(self.rows)
+
+
+class FakeSession:
+  def __init__(self, batches):
+    self.batches = iter(batches)
+    self.statements = []
+
+  def execute(self, statement):
+    self.statements.append(statement)
+    return FakeResult(next(self.batches))
+
+
+def test_service_batches_reads_and_performs_no_writes_or_commits():
+  trip, ping = _trip(1, status=TripStatus.OUTGOING)
+  eta = _eta(1, predicted_at=datetime.now(timezone.utc), eta=6.25)
+  db = FakeSession([[trip], [], [ping], [eta]])
+
+  result = get_dashboard_trips(db)
+
+  assert isinstance(result, DashboardTripsResponse)
+  assert result.outgoing[0].eta_minutes == 6.25
+  assert len(db.statements) == 4
+  assert all(statement.is_select for statement in db.statements)
+
+
+def test_endpoint_requires_admin_role_and_only_depends_on_database_and_admin():
+  parameters = signature(read_dashboard_trips).parameters
+  assert list(parameters) == ["db", "admin"]
+  assert parameters["db"].default.dependency is get_db
+  dependency = parameters["admin"].default.dependency
+  assert dependency.__name__ == "role_checker"
+  with pytest.raises(HTTPException) as error:
+    dependency(SimpleNamespace(role=AccountRole.DRIVER))
+  assert error.value.status_code == 403
+  assert dependency(SimpleNamespace(role=AccountRole.ADMIN)).role == AccountRole.ADMIN
