@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
-from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability
+from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability, dashboard_trips
 from app.websocket import ws_router
 from app.core.exceptions import register_exception_handlers
 from app.jobs.auto_end_trips import run_trip_auto_end_job
@@ -71,6 +71,7 @@ app.include_router(eta_study_admin.router, prefix="/admin/eta-study", tags=["adm
 app.include_router(driver_presence.router, prefix="/driver-presence", tags=["driver presence"])
 app.include_router(driver_availability.router, prefix="/driver-availability-requests", tags=["driver availability"])
 app.include_router(driver_availability_admin.router, prefix="/admin/driver-availability-requests", tags=["admin driver availability"])
+app.include_router(dashboard_trips.router, prefix="/admin/dashboard-trips", tags=["admin dashboard trips"])
 app.include_router(geofence.router, prefix="/geofence", tags=["geofence"])
 app.include_router(ws_router.router, tags=["websocket"])
 app.include_router(notifications.router, prefix="/notifications", tags=["notifications"])
