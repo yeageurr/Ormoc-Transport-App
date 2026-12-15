@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from math import asin, cos, radians, sin, sqrt
 
+from fastapi import HTTPException, status
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, joinedload
 
@@ -13,6 +14,7 @@ from app.schemas.dashboard_trips import (
   DashboardIncomingTrip,
   DashboardOutgoingTrip,
   DashboardRecentTrip,
+  DashboardTripDetailResponse,
   DashboardTripsResponse,
 )
 
@@ -82,6 +84,19 @@ def _build_recent_trips_statement():
     .where(Trip.is_complete.is_(True), Trip.is_test.is_(False))
     .order_by(Trip.time_arrived.desc().nulls_last(), Trip.trip_id.desc())
     .limit(RECENT_LIMIT)
+  )
+
+
+def _build_trip_detail_statement(trip_id: int):
+  return (
+    select(Trip)
+    .options(
+      joinedload(Trip.vehicle),
+      joinedload(Trip.driver),
+      joinedload(Trip.route).joinedload(Route.origin),
+      joinedload(Trip.route).joinedload(Route.destination),
+    )
+    .where(Trip.trip_id == trip_id)
   )
 
 
@@ -271,4 +286,35 @@ def get_dashboard_trips(db: Session) -> DashboardTripsResponse:
     gps_by_trip,
     eta_by_trip,
     generated_at=generated_at,
+  )
+
+
+def get_dashboard_trip_detail(db: Session, trip_id: int) -> DashboardTripDetailResponse:
+  trips = db.execute(_build_trip_detail_statement(trip_id)).scalars().unique().all()
+  if not trips:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trip not found")
+
+  trip = trips[0]
+  driver = trip.driver
+  return DashboardTripDetailResponse(
+    trip_id=trip.trip_id,
+    status=str(getattr(trip.status, "value", trip.status)),
+    is_complete=trip.is_complete,
+    time_departed=trip.time_departed,
+    time_arrived=trip.time_arrived,
+    duration_minutes=float(trip.trip_duration_minutes) if trip.trip_duration_minutes is not None else None,
+    distance_traveled_km=float(trip.distance_traveled_km) if trip.distance_traveled_km is not None else None,
+    average_speed_km=float(trip.average_speed_km) if trip.average_speed_km is not None else None,
+    auto_ended=trip.completion_reason == "auto",
+    plate_number=trip.vehicle.plate_number,
+    body_number=trip.vehicle.body_number,
+    route_id=trip.route_id,
+    origin_terminal_name=trip.route.origin.terminal_name,
+    destination_name=trip.route.destination.name,
+    driver_name=f"{driver.first_name} {driver.last_name}",
+    driver_code=driver.driver_id,
+    contact_number=driver.contact_number,
+    email=driver.email,
+    license_number=driver.license_num,
+    license_expiry=driver.license_expiry,
   )
