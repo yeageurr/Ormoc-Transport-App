@@ -8,8 +8,8 @@ from sqlalchemy.dialects import postgresql
 
 from app.database import get_db
 from app.enums import AccountRole, TripStatus
-from app.routers.dashboard_trips import read_dashboard_trips
-from app.schemas.dashboard_trips import DashboardTripsResponse
+from app.routers.dashboard_trips import read_dashboard_trip_detail, read_dashboard_trips
+from app.schemas.dashboard_trips import DashboardTripDetailResponse, DashboardTripsResponse
 from app.services.dashboard_trips import (
   FRESH_SECONDS,
   INCOMING_DISTANCE_METERS,
@@ -21,6 +21,7 @@ from app.services.dashboard_trips import (
   _build_recent_trips_statement,
   _latest_eligible_eta_by_trip,
   distance_to_bounding_box_meters,
+  get_dashboard_trip_detail,
   get_dashboard_trips,
 )
 
@@ -306,3 +307,125 @@ def test_endpoint_requires_admin_role_and_only_depends_on_database_and_admin():
     dependency(SimpleNamespace(role=AccountRole.DRIVER))
   assert error.value.status_code == 403
   assert dependency(SimpleNamespace(role=AccountRole.ADMIN)).role == AccountRole.ADMIN
+
+
+def _detail_trip(
+  trip_id=41,
+  *,
+  status=TripStatus.OUTGOING,
+  is_complete=True,
+  time_arrived=NOW,
+  duration=24.5,
+  completion_reason="driver",
+):
+  trip, _ = _trip(
+    trip_id,
+    status=status,
+    is_complete=is_complete,
+    time_arrived=time_arrived,
+    duration=duration,
+    completion_reason=completion_reason,
+  )
+  trip.distance_traveled_km = 8.25
+  trip.average_speed_km = 20.4
+  trip.driver = SimpleNamespace(
+    first_name="Ava",
+    last_name="Driver",
+    driver_id="DRV-0041",
+    contact_number="09171234567",
+    email="ava@example.test",
+    license_num="LIC-0041",
+    license_expiry=NOW + timedelta(days=365),
+  )
+  return trip
+
+
+def test_trip_detail_returns_requested_fields_and_serializes_status_as_string():
+  trip = _detail_trip()
+  db = FakeSession([[trip]])
+
+  result = get_dashboard_trip_detail(db, trip.trip_id)
+  data = result.model_dump()
+
+  assert set(data) == {
+    "trip_id",
+    "status",
+    "is_complete",
+    "time_departed",
+    "time_arrived",
+    "duration_minutes",
+    "distance_traveled_km",
+    "average_speed_km",
+    "auto_ended",
+    "plate_number",
+    "body_number",
+    "route_id",
+    "origin_terminal_name",
+    "destination_name",
+    "driver_name",
+    "driver_code",
+    "contact_number",
+    "email",
+    "license_number",
+    "license_expiry",
+  }
+  assert isinstance(result, DashboardTripDetailResponse)
+  assert data["status"] == "outgoing"
+  assert isinstance(data["status"], str)
+  assert data["is_complete"] is True
+  assert data["duration_minutes"] == 24.5
+  assert data["distance_traveled_km"] == 8.25
+  assert data["average_speed_km"] == 20.4
+  assert data["auto_ended"] is False
+  assert data["plate_number"] == "ABC41"
+  assert data["body_number"] == "B41"
+  assert data["route_id"] == 4
+  assert data["origin_terminal_name"] == "Ormoc Terminal"
+  assert data["destination_name"] == "Albuera"
+  assert data["driver_name"] == "Ava Driver"
+  assert data["driver_code"] == "DRV-0041"
+  assert data["contact_number"] == "09171234567"
+  assert data["email"] == "ava@example.test"
+  assert data["license_number"] == "LIC-0041"
+  assert data["license_expiry"] == NOW + timedelta(days=365)
+  assert len(db.statements) == 1
+  assert db.statements[0].is_select
+
+
+def test_trip_detail_in_progress_has_null_arrival_and_duration():
+  trip = _detail_trip(is_complete=False, time_arrived=None, duration=None)
+
+  result = get_dashboard_trip_detail(FakeSession([[trip]]), trip.trip_id)
+
+  assert result.time_arrived is None
+  assert result.duration_minutes is None
+
+
+def test_trip_detail_marks_auto_ended_trip():
+  trip = _detail_trip(completion_reason="auto")
+
+  result = get_dashboard_trip_detail(FakeSession([[trip]]), trip.trip_id)
+
+  assert result.auto_ended is True
+
+
+def test_trip_detail_unknown_id_raises_not_found():
+  with pytest.raises(HTTPException) as error:
+    get_dashboard_trip_detail(FakeSession([[]]), 999)
+
+  assert error.value.status_code == 404
+  assert error.value.detail == "Trip not found"
+
+
+def test_trip_detail_endpoint_requires_admin_role_like_list_endpoint():
+  detail_parameters = signature(read_dashboard_trip_detail).parameters
+  list_parameters = signature(read_dashboard_trips).parameters
+  assert list(detail_parameters) == ["trip_id", "db", "admin"]
+  assert detail_parameters["db"].default.dependency is get_db
+  detail_dependency = detail_parameters["admin"].default.dependency
+  list_dependency = list_parameters["admin"].default.dependency
+  assert detail_dependency.__name__ == list_dependency.__name__ == "role_checker"
+  with pytest.raises(HTTPException) as error:
+    detail_dependency(SimpleNamespace(role=AccountRole.DRIVER))
+  assert error.value.status_code == 403
+  assert detail_dependency(SimpleNamespace(role=AccountRole.ADMIN)).role == AccountRole.ADMIN
