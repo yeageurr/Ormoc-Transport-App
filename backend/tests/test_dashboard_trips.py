@@ -358,6 +358,16 @@ def test_incoming_trip_uses_same_overdue_rule_and_live_fields_are_preserved():
   assert incoming.destination_name == "Albuera"
   assert incoming.eta_minutes is None
   assert incoming.distance_to_terminal_meters == 0
+  assert result.attention == []
+  assert set(result.model_dump()) == {
+    "generated_at", "incoming_distance_meters", "fresh_seconds", "route_counts",
+    "outgoing", "incoming", "attention", "recent",
+  }
+  assert set(incoming.model_dump()) == {
+    "trip_id", "plate_number", "body_number", "route_id", "origin_terminal_name",
+    "destination_name", "time_departed", "elapsed_minutes", "overdue",
+    "average_duration_minutes", "stationary", "eta_minutes", "distance_to_terminal_meters",
+  }
   assert "overdue" not in DashboardRecentTrip.model_fields
   assert "average_duration_minutes" not in DashboardRecentTrip.model_fields
 
@@ -515,6 +525,133 @@ def test_assembly_optional_stationary_inputs_do_not_change_recent_or_route_count
     "trip_id", "plate_number", "body_number", "route_id", "origin_terminal_name",
     "destination_name", "time_departed", "time_arrived", "duration_minutes", "auto_ended",
   }
+
+
+def test_attention_includes_far_returning_overdue_trip_with_fresh_ping_and_distance():
+  trip, ping = _trip(1, latitude=10.9973, average_duration=1)
+
+  result = _assemble_dashboard_trips([trip], [], {trip.trip_id: ping}, {}, generated_at=NOW)
+
+  assert result.incoming == []
+  assert len(result.attention) == 1
+  assert result.attention[0].trip_id == trip.trip_id
+  assert result.attention[0].overdue is True
+  assert result.attention[0].distance_to_terminal_meters is not None
+  assert result.attention[0].distance_to_terminal_meters > INCOMING_DISTANCE_METERS
+
+
+def test_attention_includes_far_returning_stationary_trip():
+  trip, ping = _trip(1, latitude=10.9973, average_duration=60)
+  pings = [
+    _gps_ping(1, latitude=10.9973, recorded_at=NOW - timedelta(minutes=10), gps_log_id=1),
+    _gps_ping(1, latitude=10.9973, recorded_at=NOW - timedelta(minutes=5), gps_log_id=2),
+    _gps_ping(1, latitude=10.9973, recorded_at=NOW - timedelta(minutes=1), gps_log_id=3),
+  ]
+
+  result = _assemble_dashboard_trips(
+    [trip],
+    [],
+    {trip.trip_id: ping},
+    {},
+    generated_at=NOW,
+    stationary_pings_by_trip={trip.trip_id: pings},
+    open_pause_trip_ids=set(),
+    stationary_cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES),
+  )
+
+  assert result.attention[0].stationary is True
+  assert result.attention[0].overdue is False
+
+
+def test_attention_excludes_non_overdue_non_stationary_trip_but_route_count_keeps_it():
+  trip, ping = _trip(1, latitude=10.9973, average_duration=60)
+
+  result = _assemble_dashboard_trips([trip], [], {trip.trip_id: ping}, {}, generated_at=NOW)
+
+  assert result.attention == []
+  assert result.route_counts[0].returning_count == 1
+
+
+@pytest.mark.parametrize("ping_age", [None, FRESH_SECONDS + 1], ids=["no-ping", "stale-ping"])
+def test_attention_overdue_trip_without_fresh_ping_has_unknown_distance(ping_age):
+  trip, ping = _trip(
+    1,
+    latitude=10.9973,
+    average_duration=1,
+    recorded_at=NOW - timedelta(seconds=ping_age) if ping_age is not None else None,
+  )
+  gps_by_trip = {} if ping_age is None else {trip.trip_id: ping}
+
+  result = _assemble_dashboard_trips([trip], [], gps_by_trip, {}, generated_at=NOW)
+
+  assert len(result.attention) == 1
+  assert result.attention[0].overdue is True
+  assert result.attention[0].distance_to_terminal_meters is None
+
+
+def test_attention_does_not_duplicate_fresh_incoming_trip_even_when_overdue():
+  trip, ping = _trip(1, average_duration=1)
+
+  result = _assemble_dashboard_trips([trip], [], {trip.trip_id: ping}, {}, generated_at=NOW)
+
+  assert [item.trip_id for item in result.incoming] == [trip.trip_id]
+  assert result.attention == []
+
+
+def test_attention_excludes_outgoing_test_and_completed_trips():
+  outgoing, outgoing_ping = _trip(1, status=TripStatus.OUTGOING, average_duration=1)
+  test_trip, test_ping = _trip(2, is_test=True, average_duration=1)
+  completed, completed_ping = _trip(3, is_complete=True, average_duration=1)
+
+  result = _assemble_dashboard_trips(
+    [outgoing, test_trip, completed],
+    [],
+    {1: outgoing_ping, 2: test_ping, 3: completed_ping},
+    {},
+    generated_at=NOW,
+  )
+
+  assert result.attention == []
+
+
+def test_attention_orders_by_longest_elapsed_then_trip_id_and_has_expected_fields():
+  later_id_tie, _ = _trip(
+    8,
+    latitude=10.9973,
+    average_duration=1,
+    time_departed=NOW - timedelta(minutes=30),
+  )
+  earlier_id_tie, _ = _trip(
+    4,
+    latitude=10.9973,
+    average_duration=1,
+    time_departed=NOW - timedelta(minutes=30),
+  )
+  shorter_elapsed, _ = _trip(
+    2,
+    latitude=10.9973,
+    average_duration=1,
+    time_departed=NOW - timedelta(minutes=20),
+  )
+
+  result = _assemble_dashboard_trips(
+    [shorter_elapsed, later_id_tie, earlier_id_tie], [], {}, {}, generated_at=NOW
+  )
+
+  assert [item.trip_id for item in result.attention] == [4, 8, 2]
+  assert set(result.attention[0].model_dump()) == {
+    "trip_id", "plate_number", "body_number", "route_id", "origin_terminal_name",
+    "destination_name", "time_departed", "elapsed_minutes", "overdue",
+    "average_duration_minutes", "stationary", "eta_minutes", "distance_to_terminal_meters",
+  }
+
+
+def test_attention_is_empty_when_no_trip_qualifies():
+  trip, _ = _trip(1, latitude=10.9973, average_duration=60)
+
+  result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
+
+  assert result.attention == []
 
 
 def test_recent_trips_are_newest_first_limited_and_show_auto_ended():

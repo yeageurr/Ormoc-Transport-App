@@ -67,6 +67,25 @@ const columnsByVariant = {
     },
     { key: "distance", label: "Distance", render: (trip) => `~${Math.round(trip.distance_to_terminal_meters)} m` },
   ],
+  attention: [
+    { key: "vehicle", label: "Vehicle", render: vehicleCell },
+    { key: "route", label: "Route", render: routeCell },
+    {
+      key: "distance",
+      label: "Distance to terminal",
+      render: (trip) => trip.distance_to_terminal_meters === null || trip.distance_to_terminal_meters === undefined
+        ? "Unknown"
+        : `~${Math.round(trip.distance_to_terminal_meters)} m`,
+    },
+    { key: "elapsed", label: "Elapsed", render: elapsedCell },
+    {
+      key: "eta",
+      label: "ETA",
+      render: (trip) => trip.eta_minutes === null
+        ? <span className="text-[#718792]">ETA unavailable</span>
+        : formatMinutes(trip.eta_minutes),
+    },
+  ],
   recent: [
     { key: "vehicle", label: "Vehicle", render: vehicleCell },
     { key: "route", label: "Route", render: routeCell },

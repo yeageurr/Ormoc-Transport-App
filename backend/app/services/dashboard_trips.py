@@ -12,6 +12,7 @@ from app.models.route import Route
 from app.models.trip import Trip
 from app.models.trip_pause_event import TripPauseEvent
 from app.schemas.dashboard_trips import (
+  DashboardAttentionTrip,
   DashboardIncomingTrip,
   DashboardOutgoingTrip,
   DashboardRecentTrip,
@@ -293,6 +294,7 @@ def _assemble_dashboard_trips(
   now = _as_utc(generated_at)
   outgoing = []
   incoming = []
+  incoming_trip_ids = set()
   route_count_map = {}
 
   for trip in live_trips:
@@ -366,6 +368,47 @@ def _assemble_dashboard_trips(
           distance_to_terminal_meters=round(distance),
         )
       )
+      incoming_trip_ids.add(trip.trip_id)
+
+  attention = []
+  for trip in live_trips:
+    if (
+      trip.is_test
+      or trip.is_complete
+      or trip.status != TripStatus.RETURNING
+      or trip.trip_id in incoming_trip_ids
+    ):
+      continue
+
+    live_trip = _make_live_trip(
+      trip,
+      now=now,
+      eta_by_trip=eta_by_trip,
+      stationary=stationary_by_trip.get(trip.trip_id, False),
+    )
+    if not live_trip["overdue"] and not live_trip["stationary"]:
+      continue
+
+    ping = gps_by_trip.get(trip.trip_id)
+    distance = None
+    if ping is not None and _as_utc(ping.recorded_at) >= now - timedelta(seconds=FRESH_SECONDS):
+      origin = trip.route.origin
+      distance = round(distance_to_bounding_box_meters(
+        ping.latitude,
+        ping.longitude,
+        origin.min_latitude,
+        origin.min_longitude,
+        origin.max_latitude,
+        origin.max_longitude,
+      ))
+
+    attention.append(
+      DashboardAttentionTrip(
+        **live_trip,
+        distance_to_terminal_meters=distance,
+      )
+    )
+  attention.sort(key=lambda trip: (-trip.elapsed_minutes, trip.trip_id))
 
   recent = []
   for trip in recent_trips[:RECENT_LIMIT]:
@@ -394,6 +437,7 @@ def _assemble_dashboard_trips(
     route_counts=route_counts,
     outgoing=outgoing,
     incoming=incoming,
+    attention=attention,
     recent=recent,
   )
 
