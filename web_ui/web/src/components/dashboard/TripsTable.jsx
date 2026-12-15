@@ -86,6 +86,7 @@ export default function TripsTable({
   isLoading,
   hasLoadError,
   refreshError,
+  onViewDetails,
 }) {
   const columns = columnsByVariant[variant];
 
@@ -113,6 +114,7 @@ export default function TripsTable({
                 {columns.map((column) => (
                   <th key={column.key} className="border-b border-[#9daeb7] px-3 py-3 font-semibold">{column.label}</th>
                 ))}
+                {onViewDetails && <th className="border-b border-[#9daeb7] px-3 py-3 font-semibold">Details</th>}
               </tr>
             </thead>
             <tbody>
@@ -121,6 +123,16 @@ export default function TripsTable({
                   {columns.map((column) => (
                     <td key={column.key} className="px-3 py-3">{column.render(trip)}</td>
                   ))}
+                  {onViewDetails && <td className="px-3 py-3">
+                    <button
+                      type="button"
+                      onClick={() => onViewDetails(trip)}
+                      aria-label={`View details for trip ${trip.trip_id}`}
+                      className="inline-flex min-h-8 items-center justify-center rounded-md border border-[#b8d2df] bg-white px-2.5 py-1 text-xs font-medium text-[#17658c] transition-colors hover:bg-[#eef8ff]"
+                    >
+                      Details
+                    </button>
+                  </td>}
                 </tr>
               ))}
             </tbody>

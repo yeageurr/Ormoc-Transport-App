@@ -4,6 +4,7 @@ import { askDriverAvailability, getAvailabilityOverview } from "../../api/availa
 import { getDashboardTrips } from "../../api/dashboardTripsAPI";
 import { getRoutes } from "../../api/routesAPI";
 import TripsTable from "../../components/dashboard/TripsTable";
+import TripDetailsModal from "../../components/modals/TripDetailsModal";
 import PageHeader from "../../components/ui/PageHeader";
 import StatCard from "../../components/ui/StatCard";
 import Toast from "../../components/ui/Toast";
@@ -68,6 +69,7 @@ export default function Dashboard() {
   const [tripsHasLoadError, setTripsHasLoadError] = useState("");
   const [tripsRefreshError, setTripsRefreshError] = useState(false);
   const [toast, setToast] = useState(null);
+  const [selectedTripId, setSelectedTripId] = useState(null);
   const [askingDriverIds, setAskingDriverIds] = useState(() => new Set());
   const requestCounter = useRef(0);
   const hasLoaded = useRef(false);
@@ -129,6 +131,8 @@ export default function Dashboard() {
     refreshOverview();
     refreshTrips();
   }, [refreshOverview, refreshTrips]);
+
+  const closeTripDetails = useCallback(() => setSelectedTripId(null), []);
 
   useEffect(() => {
     let isMounted = true;
@@ -218,6 +222,7 @@ export default function Dashboard() {
           isLoading={isTripsLoading}
           hasLoadError={tripsHasLoadError}
           refreshError={tripsRefreshError}
+          onViewDetails={(trip) => setSelectedTripId(trip.trip_id)}
         />
         <TripsTable
           title="Incoming"
@@ -227,6 +232,7 @@ export default function Dashboard() {
           isLoading={isTripsLoading}
           hasLoadError={tripsHasLoadError}
           refreshError={tripsRefreshError}
+          onViewDetails={(trip) => setSelectedTripId(trip.trip_id)}
         />
       </div>
 
@@ -308,8 +314,10 @@ export default function Dashboard() {
           isLoading={isTripsLoading}
           hasLoadError={tripsHasLoadError}
           refreshError={tripsRefreshError}
+          onViewDetails={(trip) => setSelectedTripId(trip.trip_id)}
         />
       </div>
+      {selectedTripId !== null && <TripDetailsModal tripId={selectedTripId} onClose={closeTripDetails} />}
     </div>
   );
 }
