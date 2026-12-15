@@ -1,8 +1,8 @@
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
@@ -26,6 +26,9 @@ from app.websocket.connection_manager import manager
 
 router = APIRouter()
 PH = ZoneInfo("Asia/Manila")
+LICENSE_VISIBLE_PREFIX = 3
+LICENSE_VISIBLE_SUFFIX = 3
+LICENSE_MIN_PARTIAL_LENGTH = LICENSE_VISIBLE_PREFIX + LICENSE_VISIBLE_SUFFIX + 4
 
 
 def _active_passenger_count(db: Session, route_id: int, now: datetime) -> int:
@@ -103,6 +106,14 @@ class CommuterVehicleResponse(BaseModel):
   recorded_at: datetime
 
 
+class CommuterVehicleDriverResponse(BaseModel):
+  driver_name: str
+  license_number_masked: str
+  license_expiry: date
+  license_status: str
+  photo_url: str | None
+
+
 class TerminalGeofenceResponse(BaseModel):
   terminal_name: str
   min_latitude: float
@@ -143,6 +154,35 @@ class PublicDelayNotice(BaseModel):
   resumed_at: datetime | None = None
   reason: str
   details: str | None = None
+
+
+def _format_driver_name(first_name: str, last_name: str) -> str:
+  first = first_name.strip()
+  last = last_name.strip()
+  return f"{first} {last[0]}." if last else first
+
+
+def _mask_license_number(license_number: str | None) -> str:
+  if license_number is None:
+    return ""
+  if len(license_number) < LICENSE_MIN_PARTIAL_LENGTH:
+    return "•" * len(license_number)
+  hidden_length = len(license_number) - LICENSE_VISIBLE_PREFIX - LICENSE_VISIBLE_SUFFIX
+  return (
+    license_number[:LICENSE_VISIBLE_PREFIX]
+    + "•" * hidden_length
+    + license_number[-LICENSE_VISIBLE_SUFFIX:]
+  )
+
+
+def _license_status(license_expiry: date, today: date) -> str:
+  return "valid" if license_expiry >= today else "expired"
+
+
+def _license_expiry_date_in_ph(license_expiry: datetime) -> date:
+  if license_expiry.tzinfo is None:
+    license_expiry = license_expiry.replace(tzinfo=timezone.utc)
+  return license_expiry.astimezone(PH).date()
 
 
 @router.get("/routes", response_model=list[CommuterRouteResponse])
@@ -256,6 +296,46 @@ def list_public_live_vehicles(db: Session = Depends(get_db)):
       recorded_at=location.recorded_at,
     ))
   return results
+
+
+@router.get("/vehicles/{vehicle_id}/driver", response_model=CommuterVehicleDriverResponse)
+def get_public_vehicle_driver(
+  vehicle_id: int,
+  response: Response,
+  db: Session = Depends(get_db),
+):
+  response.headers["Cache-Control"] = "no-store"
+  unavailable = {
+    "status_code": status.HTTP_404_NOT_FOUND,
+    "detail": "Driver profile not available",
+    "headers": {"Cache-Control": "no-store"},
+  }
+  vehicle = db.query(Vehicle).filter(Vehicle.vehicle_id == vehicle_id).first()
+  if vehicle is None or vehicle.activity_status != VehicleActivityStatus.ON_ROUTE:
+    raise HTTPException(**unavailable)
+
+  active_trip = (
+    db.query(Trip)
+    .options(joinedload(Trip.driver))
+    .filter(
+      Trip.vehicle_id == vehicle_id,
+      Trip.is_complete.is_(False),
+    )
+    .order_by(Trip.time_departed.desc())
+    .first()
+  )
+  if active_trip is None or active_trip.driver is None:
+    raise HTTPException(**unavailable)
+
+  driver = active_trip.driver
+  license_expiry = _license_expiry_date_in_ph(driver.license_expiry)
+  return CommuterVehicleDriverResponse(
+    driver_name=_format_driver_name(driver.first_name, driver.last_name),
+    license_number_masked=_mask_license_number(driver.license_num),
+    license_expiry=license_expiry,
+    license_status=_license_status(license_expiry, datetime.now(PH).date()),
+    photo_url=None,
+  )
 
 
 @router.get("/delay-notices", response_model=list[PublicDelayNotice])
