@@ -35,6 +35,7 @@ const elapsedCell = (trip) => (
   <span className="inline-flex items-center gap-2 whitespace-nowrap">
     {formatMinutes(trip.elapsed_minutes)}
     {trip.overdue && <span title={`Expected about ${formatMinutes(trip.average_duration_minutes)}`} className="rounded-full border border-[#f2d9a8] bg-[#fff8e8] px-2 py-0.5 text-[11px] font-medium text-[#8a5b12]">Overdue</span>}
+    {trip.stationary && <span title="Has not moved for about 10 minutes" className="rounded-full border border-[#b8d2df] bg-[#eef8ff] px-2 py-0.5 text-[11px] font-medium text-[#17658c]">Stationary</span>}
   </span>
 );
 

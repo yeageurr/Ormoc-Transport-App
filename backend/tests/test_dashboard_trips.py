@@ -16,15 +16,20 @@ from app.services.dashboard_trips import (
   INCOMING_DISTANCE_METERS,
   RECENT_LIMIT,
   OVERDUE_MULTIPLIER,
+  STATIONARY_RADIUS_METERS,
+  STATIONARY_WINDOW_MINUTES,
   _assemble_dashboard_trips,
+  _build_open_pause_statement,
   _build_latest_eta_statement,
   _build_latest_gps_statement,
+  _build_stationary_gps_statement,
   _build_live_trips_statement,
   _build_recent_trips_statement,
   _latest_eligible_eta_by_trip,
   distance_to_bounding_box_meters,
   get_dashboard_trip_detail,
   get_dashboard_trips,
+  _is_trip_stationary,
 )
 
 
@@ -100,6 +105,23 @@ def _eta(
     predicted_eta_minutes=eta,
     failure_reason=failure_reason,
     source=source,
+  )
+
+
+def _gps_ping(
+  trip_id,
+  *,
+  latitude=11.005,
+  longitude=124.607,
+  recorded_at=NOW,
+  gps_log_id=1,
+):
+  return SimpleNamespace(
+    trip_id=trip_id,
+    latitude=latitude,
+    longitude=longitude,
+    recorded_at=recorded_at,
+    gps_log_id=gps_log_id,
   )
 
 
@@ -340,6 +362,161 @@ def test_incoming_trip_uses_same_overdue_rule_and_live_fields_are_preserved():
   assert "average_duration_minutes" not in DashboardRecentTrip.model_fields
 
 
+def _stationary_pings(*, far_distance_degrees=0.00044, newest_at=NOW - timedelta(minutes=1), oldest_at=None):
+  oldest_at = oldest_at or NOW - timedelta(minutes=10)
+  return [
+    _gps_ping(1, latitude=11.005, recorded_at=oldest_at, gps_log_id=1),
+    _gps_ping(1, latitude=11.005 + far_distance_degrees, recorded_at=NOW - timedelta(minutes=5), gps_log_id=2),
+    _gps_ping(1, latitude=11.005, recorded_at=newest_at, gps_log_id=3),
+  ]
+
+
+def test_stationary_true_for_fresh_pings_spread_over_ten_minutes_within_about_49_meters():
+  pings = _stationary_pings()
+  cutoff = NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+
+  assert _is_trip_stationary(pings, False, now=NOW, cutoff=cutoff) is True
+  assert STATIONARY_RADIUS_METERS == 50
+
+
+def test_stationary_false_when_trip_has_open_pause():
+  assert _is_trip_stationary(
+    _stationary_pings(), True, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is False
+
+
+def test_stationary_false_when_newest_ping_is_stale():
+  pings = _stationary_pings(newest_at=NOW - timedelta(seconds=FRESH_SECONDS + 61))
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is False
+
+
+def test_stationary_false_with_fewer_than_three_window_pings():
+  pings = _stationary_pings()[:2]
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is False
+
+
+def test_stationary_false_when_oldest_ping_is_under_nine_minutes_old():
+  pings = _stationary_pings(oldest_at=NOW - timedelta(minutes=8))
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is False
+
+
+def test_stationary_false_when_a_ping_is_about_51_meters_from_newest():
+  pings = _stationary_pings(far_distance_degrees=0.00046)
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is False
+
+
+def test_stationary_helper_ignores_pings_before_the_supplied_cutoff():
+  pings = _stationary_pings()
+  pings.append(_gps_ping(
+    1,
+    latitude=11.01,
+    recorded_at=NOW - timedelta(minutes=11),
+    gps_log_id=4,
+  ))
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is True
+
+
+def test_stationary_helper_ignores_pings_after_the_reference_time():
+  pings = _stationary_pings()
+  pings.append(_gps_ping(
+    1,
+    latitude=11.01,
+    recorded_at=NOW + timedelta(seconds=1),
+    gps_log_id=4,
+  ))
+
+  assert _is_trip_stationary(
+    pings, False, now=NOW, cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  ) is True
+
+
+def test_stationary_false_when_pings_are_omitted_from_assembly_data():
+  trip, _ = _trip(1, status=TripStatus.OUTGOING)
+
+  result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
+
+  assert result.outgoing[0].stationary is False
+
+
+def test_stationary_false_when_trip_has_no_entry_in_new_data():
+  trip, _ = _trip(1, status=TripStatus.OUTGOING)
+
+  result = _assemble_dashboard_trips(
+    [trip],
+    [],
+    {},
+    {},
+    generated_at=NOW,
+    stationary_pings_by_trip={},
+    open_pause_trip_ids=set(),
+    stationary_cutoff=NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES),
+  )
+
+  assert result.outgoing[0].stationary is False
+
+
+def test_incoming_trip_is_marked_stationary_with_complete_inputs():
+  trip, ping = _trip(1, status=TripStatus.RETURNING)
+  pings = _stationary_pings()
+  cutoff = NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+
+  result = _assemble_dashboard_trips(
+    [trip],
+    [],
+    {trip.trip_id: ping},
+    {},
+    generated_at=NOW,
+    stationary_pings_by_trip={trip.trip_id: pings},
+    open_pause_trip_ids=set(),
+    stationary_cutoff=cutoff,
+  )
+
+  assert result.incoming[0].stationary is True
+  assert result.incoming[0].distance_to_terminal_meters == 0
+
+
+def test_stationary_sql_statements_filter_by_cutoff_trip_and_open_pause():
+  cutoff = NOW - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
+  pings_sql = " ".join(str(_build_stationary_gps_statement([1, 2], cutoff).compile(dialect=postgresql.dialect())).lower().split())
+  pauses_sql = " ".join(str(_build_open_pause_statement([1, 2]).compile(dialect=postgresql.dialect())).lower().split())
+  pings_params = _build_stationary_gps_statement([1, 2], cutoff).compile(dialect=postgresql.dialect()).params
+
+  assert "gps_logs.recorded_at >=" in pings_sql
+  assert "gps_logs.trip_id in" in pings_sql
+  assert pings_params["recorded_at_1"] == cutoff
+  assert "trip_pause_events.trip_id in" in pauses_sql
+  assert "trip_pause_events.resumed_at is null" in pauses_sql
+
+
+def test_assembly_optional_stationary_inputs_do_not_change_recent_or_route_count_fields():
+  live_trip, _ = _trip(1, status=TripStatus.OUTGOING)
+  recent_trip, _ = _trip(2, is_complete=True, time_arrived=NOW)
+
+  result = _assemble_dashboard_trips([live_trip], [recent_trip], {}, {}, generated_at=NOW)
+
+  assert result.outgoing[0].stationary is False
+  assert result.route_counts[0].model_dump() == {"route_id": 4, "outgoing_count": 1, "returning_count": 0}
+  assert set(result.recent[0].model_dump()) == {
+    "trip_id", "plate_number", "body_number", "route_id", "origin_terminal_name",
+    "destination_name", "time_departed", "time_arrived", "duration_minutes", "auto_ended",
+  }
+
+
 def test_recent_trips_are_newest_first_limited_and_show_auto_ended():
   trips = [
     _trip(
@@ -415,13 +592,15 @@ class FakeSession:
 def test_service_batches_reads_and_performs_no_writes_or_commits():
   trip, ping = _trip(1, status=TripStatus.OUTGOING)
   eta = _eta(1, predicted_at=datetime.now(timezone.utc), eta=6.25)
-  db = FakeSession([[trip], [], [ping], [eta]])
+  stationary_pings = _stationary_pings()
+  db = FakeSession([[trip], [], [ping], [eta], stationary_pings, []])
 
   result = get_dashboard_trips(db)
 
   assert isinstance(result, DashboardTripsResponse)
   assert result.outgoing[0].eta_minutes == 6.25
-  assert len(db.statements) == 4
+  assert result.outgoing[0].stationary is False
+  assert len(db.statements) == 6
   assert all(statement.is_select for statement in db.statements)
 
 
