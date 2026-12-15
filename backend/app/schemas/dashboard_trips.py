@@ -14,6 +14,7 @@ class DashboardOutgoingTrip(BaseModel):
   elapsed_minutes: float
   overdue: bool
   average_duration_minutes: float | None
+  stationary: bool
   eta_minutes: float | None
 
 

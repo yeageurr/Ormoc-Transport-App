@@ -10,6 +10,7 @@ from app.models.eta_prediction import EtaPrediction
 from app.models.gps_log import GpsLog
 from app.models.route import Route
 from app.models.trip import Trip
+from app.models.trip_pause_event import TripPauseEvent
 from app.schemas.dashboard_trips import (
   DashboardIncomingTrip,
   DashboardOutgoingTrip,
@@ -21,6 +22,8 @@ from app.schemas.dashboard_trips import (
 
 INCOMING_DISTANCE_METERS = 250
 FRESH_SECONDS = 120
+STATIONARY_WINDOW_MINUTES = 10
+STATIONARY_RADIUS_METERS = 50
 OVERDUE_MULTIPLIER = 1.5
 RECENT_LIMIT = 10
 EARTH_RADIUS_METERS = 6_371_000
@@ -110,6 +113,25 @@ def _build_latest_gps_statement(trip_ids: list[int]):
   )
 
 
+def _build_stationary_gps_statement(trip_ids: list[int], cutoff: datetime):
+  return (
+    select(GpsLog)
+    .where(GpsLog.trip_id.in_(trip_ids), GpsLog.recorded_at >= cutoff)
+    .order_by(GpsLog.trip_id, GpsLog.recorded_at.desc(), GpsLog.gps_log_id.desc())
+  )
+
+
+def _build_open_pause_statement(trip_ids: list[int]):
+  return (
+    select(TripPauseEvent.trip_id)
+    .where(
+      TripPauseEvent.trip_id.in_(trip_ids),
+      TripPauseEvent.resumed_at.is_(None),
+    )
+    .distinct()
+  )
+
+
 def _build_latest_eta_statement(trip_ids: list[int]):
   return (
     select(EtaPrediction)
@@ -161,11 +183,65 @@ def _vehicle_fields(trip: Trip) -> tuple[str, str]:
   return trip.vehicle.plate_number, trip.vehicle.body_number
 
 
+def _distance_between_pings_meters(first: GpsLog, second: GpsLog) -> float:
+  first_latitude = float(first.latitude)
+  first_longitude = float(first.longitude)
+  second_latitude = float(second.latitude)
+  second_longitude = float(second.longitude)
+  latitude_delta = radians(second_latitude - first_latitude)
+  longitude_delta = radians(second_longitude - first_longitude)
+  first_latitude_radians = radians(first_latitude)
+  second_latitude_radians = radians(second_latitude)
+  haversine = (
+    sin(latitude_delta / 2) ** 2
+    + cos(first_latitude_radians) * cos(second_latitude_radians) * sin(longitude_delta / 2) ** 2
+  )
+  return 2 * EARTH_RADIUS_METERS * asin(sqrt(haversine))
+
+
+def _is_trip_stationary(
+  pings: list[GpsLog],
+  has_open_pause: bool,
+  *,
+  now: datetime,
+  cutoff: datetime,
+) -> bool:
+  if has_open_pause or not pings:
+    return False
+
+  reference_time = _as_utc(now)
+  window_cutoff = _as_utc(cutoff)
+  window_pings = [
+    ping for ping in pings
+    if ping.recorded_at is not None and window_cutoff <= _as_utc(ping.recorded_at) <= reference_time
+  ]
+  if len(window_pings) < 3:
+    return False
+
+  newest_ping = max(
+    window_pings,
+    key=lambda ping: (_as_utc(ping.recorded_at), getattr(ping, "gps_log_id", 0)),
+  )
+  newest_time = _as_utc(newest_ping.recorded_at)
+  if reference_time - newest_time > timedelta(seconds=FRESH_SECONDS):
+    return False
+
+  oldest_time = min(_as_utc(ping.recorded_at) for ping in window_pings)
+  if reference_time - oldest_time < timedelta(minutes=9):
+    return False
+
+  return all(
+    _distance_between_pings_meters(ping, newest_ping) <= STATIONARY_RADIUS_METERS
+    for ping in window_pings
+  )
+
+
 def _make_live_trip(
   trip: Trip,
   *,
   now: datetime,
   eta_by_trip: dict[int, EtaPrediction],
+  stationary: bool = False,
 ) -> dict:
   plate_number, body_number = _vehicle_fields(trip)
   eta = eta_by_trip.get(trip.trip_id)
@@ -198,6 +274,7 @@ def _make_live_trip(
     "elapsed_minutes": elapsed_minutes,
     "overdue": overdue,
     "average_duration_minutes": average_duration_minutes,
+    "stationary": stationary,
     "eta_minutes": eta_minutes,
   }
 
@@ -209,6 +286,9 @@ def _assemble_dashboard_trips(
   eta_by_trip: dict[int, EtaPrediction],
   *,
   generated_at: datetime,
+  stationary_pings_by_trip: dict[int, list[GpsLog]] | None = None,
+  open_pause_trip_ids: set[int] | None = None,
+  stationary_cutoff: datetime | None = None,
 ) -> DashboardTripsResponse:
   now = _as_utc(generated_at)
   outgoing = []
@@ -232,12 +312,33 @@ def _assemble_dashboard_trips(
     for route_id in sorted(route_count_map)
   ]
 
+  stationary_by_trip = {}
+  if (
+    stationary_pings_by_trip is not None
+    and open_pause_trip_ids is not None
+    and stationary_cutoff is not None
+  ):
+    stationary_by_trip = {
+      trip.trip_id: _is_trip_stationary(
+        stationary_pings_by_trip.get(trip.trip_id, []),
+        trip.trip_id in open_pause_trip_ids,
+        now=now,
+        cutoff=stationary_cutoff,
+      )
+      for trip in live_trips
+    }
+
   for trip in live_trips:
     if trip.is_test:
       continue
     ping = gps_by_trip.get(trip.trip_id)
     if trip.status == TripStatus.OUTGOING:
-      outgoing.append(DashboardOutgoingTrip(**_make_live_trip(trip, now=now, eta_by_trip=eta_by_trip)))
+      outgoing.append(DashboardOutgoingTrip(**_make_live_trip(
+        trip,
+        now=now,
+        eta_by_trip=eta_by_trip,
+        stationary=stationary_by_trip.get(trip.trip_id, False),
+      )))
       continue
     if trip.status != TripStatus.RETURNING or ping is None:
       continue
@@ -256,7 +357,12 @@ def _assemble_dashboard_trips(
     if distance <= INCOMING_DISTANCE_METERS:
       incoming.append(
         DashboardIncomingTrip(
-          **_make_live_trip(trip, now=now, eta_by_trip=eta_by_trip),
+          **_make_live_trip(
+            trip,
+            now=now,
+            eta_by_trip=eta_by_trip,
+            stationary=stationary_by_trip.get(trip.trip_id, False),
+          ),
           distance_to_terminal_meters=round(distance),
         )
       )
@@ -294,11 +400,14 @@ def _assemble_dashboard_trips(
 
 def get_dashboard_trips(db: Session) -> DashboardTripsResponse:
   generated_at = datetime.now(timezone.utc)
+  stationary_cutoff = generated_at - timedelta(minutes=STATIONARY_WINDOW_MINUTES)
   live_trips = list(db.execute(_build_live_trips_statement()).scalars().unique().all())
   recent_trips = list(db.execute(_build_recent_trips_statement()).scalars().unique().all())
 
   gps_by_trip = {}
   eta_by_trip = {}
+  stationary_pings_by_trip = {}
+  open_pause_trip_ids = set()
   trip_ids = [trip.trip_id for trip in live_trips]
   if trip_ids:
     gps_by_trip = {
@@ -309,6 +418,9 @@ def get_dashboard_trips(db: Session) -> DashboardTripsResponse:
       list(db.execute(_build_latest_eta_statement(trip_ids)).scalars().all()),
       now=generated_at,
     )
+    for ping in db.execute(_build_stationary_gps_statement(trip_ids, stationary_cutoff)).scalars().all():
+      stationary_pings_by_trip.setdefault(ping.trip_id, []).append(ping)
+    open_pause_trip_ids = set(db.execute(_build_open_pause_statement(trip_ids)).scalars().all())
 
   return _assemble_dashboard_trips(
     live_trips,
@@ -316,6 +428,9 @@ def get_dashboard_trips(db: Session) -> DashboardTripsResponse:
     gps_by_trip,
     eta_by_trip,
     generated_at=generated_at,
+    stationary_pings_by_trip=stationary_pings_by_trip,
+    open_pause_trip_ids=open_pause_trip_ids,
+    stationary_cutoff=stationary_cutoff,
   )
 
 
