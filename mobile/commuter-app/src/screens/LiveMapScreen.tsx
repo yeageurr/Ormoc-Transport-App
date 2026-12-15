@@ -6,7 +6,7 @@ import { ActivityIndicator, Animated, BackHandler, Modal, PanResponder, Pressabl
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { joinPassengerQueue, restorePassengerQueue, updatePassengerQueuePresence, type PassengerQueueSession } from '@/api/passengerQueueAPI';
-import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getTerminalGeofence, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type TerminalGeofence } from '@/api/publicAPI';
+import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getRouteAvailability, getTerminalGeofence, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type RouteAvailability, type TerminalGeofence } from '@/api/publicAPI';
 import CommuterLiveMap from '@/components/CommuterLiveMap';
 import PassengerQueueFlow from '@/components/PassengerQueueFlow';
 import { Ionicons } from '@expo/vector-icons';
@@ -132,6 +132,7 @@ export default function LiveMapScreen() {
   const { height: screenHeight } = useWindowDimensions();
   const [routes, setRoutes] = useState<CommuterRoute[]>([]);
   const [vehicles, setVehicles] = useState<CommuterVehicle[]>([]);
+  const [availability, setAvailability] = useState<Record<number, number> | null>(null);
   const [delayNotices, setDelayNotices] = useState<CommuterDelayNotice[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<number | null>(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
@@ -233,6 +234,18 @@ export default function LiveMapScreen() {
     }
   }, []);
 
+  const loadAvailability = useCallback(async () => {
+    try {
+      const response: RouteAvailability[] = await getRouteAvailability();
+      setAvailability(response.reduce<Record<number, number>>((counts, item) => {
+        counts[item.route_id] = item.available_count;
+        return counts;
+      }, {}));
+    } catch {
+      setAvailability(null);
+    }
+  }, []);
+
   const loadDelayNotices = useCallback(async () => {
     try {
       const notices = await getActiveDelayNotices();
@@ -245,11 +258,15 @@ export default function LiveMapScreen() {
   useEffect(() => {
     void loadRoutes();
     void loadVehicles(true);
+    void loadAvailability();
     void loadDelayNotices();
-    const refresh = setInterval(() => void loadVehicles(), 10_000);
+    const refresh = setInterval(() => {
+      void loadVehicles();
+      void loadAvailability();
+    }, 10_000);
     const noticeRefresh = setInterval(() => void loadDelayNotices(), 10_000);
     return () => { clearInterval(refresh); clearInterval(noticeRefresh); };
-  }, [loadDelayNotices, loadRoutes, loadVehicles]);
+  }, [loadAvailability, loadDelayNotices, loadRoutes, loadVehicles]);
 
   useEffect(() => {
     let isActive = true;
@@ -603,7 +620,7 @@ export default function LiveMapScreen() {
           {selectedVehicle ? (
             <VehicleCard vehicle={selectedVehicle} route={routes.find((route) => route.route_id === selectedVehicle.route_id) ?? selectedRoute} onClose={() => setSelectedVehicleId(null)} />
           ) : selectedRoute ? (
-            <RouteCard route={selectedRoute} vehicleCount={routeVehicles.length} onPress={() => setRoutePickerOpen(true)} />
+            <RouteCard route={selectedRoute} vehicleCount={routeVehicles.length} availableCount={availability?.[selectedRoute.route_id] ?? null} onPress={() => setRoutePickerOpen(true)} />
           ) : null}
           </LinearGradient>
         </Animated.View>
@@ -644,11 +661,40 @@ export default function LiveMapScreen() {
   );
 }
 
-function RouteCard({ route, vehicleCount, onPress }: { route: CommuterRoute; vehicleCount: number; onPress: () => void }) {
+function RouteCard({ route, vehicleCount, availableCount, onPress }: { route: CommuterRoute; vehicleCount: number; availableCount: number | null; onPress: () => void }) {
+  const [showAvailabilityInfo, setShowAvailabilityInfo] = useState(false);
   const duration = route.average_travel_duration_minutes == null ? '—' : `${Math.round(route.average_travel_duration_minutes)} min`;
   return <Pressable onPress={onPress} style={styles.routeCard}>
     <View style={styles.routeEndpoints}><Text numberOfLines={1} style={styles.endpointText}>{route.origin_name}</Text><Text style={styles.swapIcon}>⇄</Text><Text numberOfLines={1} style={styles.endpointText}>{route.destination_name}</Text></View>
-    <View style={styles.routeMetrics}><View style={styles.metric}><Text style={styles.metricValue}>{duration}</Text><Text style={styles.metricLabel}>Avg. trip duration</Text></View><View style={styles.metricDivider} /><View style={styles.metric}><Text style={styles.metricValue}>{vehicleCount}</Text><Text style={styles.metricLabel}>Vehicles on route</Text></View></View>
+    <View style={styles.routeMetrics}>
+      <View style={[styles.metric, availableCount !== null && styles.metricWithAvailability]}><Text style={styles.metricValue}>{duration}</Text><Text style={styles.metricLabel}>Avg. trip duration</Text></View>
+      <View style={styles.metricDivider} />
+      <View style={[styles.metric, availableCount !== null && styles.metricWithAvailability]}><Text style={styles.metricValue}>{vehicleCount}</Text><Text style={styles.metricLabel}>Vehicles on route</Text></View>
+      {availableCount !== null && <>
+        <View style={styles.metricDivider} />
+        <View style={[styles.metric, styles.metricWithAvailability]}>
+          <Text style={styles.metricValue}>{availableCount}</Text>
+          <View style={styles.metricLabelRow}>
+            <Text style={styles.metricLabel}>Active Vehicles</Text>
+            <Pressable
+              onPress={(event) => {
+                event.stopPropagation();
+                setShowAvailabilityInfo((visible) => !visible);
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="What does Active Vehicles mean?"
+              style={styles.metricInfoButton}
+            >
+              <Text style={styles.metricInfoText}>?</Text>
+            </Pressable>
+          </View>
+        </View>
+      </>}
+    </View>
+    {availableCount !== null && showAvailabilityInfo && (
+      <Text style={styles.availabilityCaption}>Vehicles whose drivers confirmed they will go back to the terminal for another trip.</Text>
+    )}
   </Pressable>;
 }
 
@@ -722,8 +768,13 @@ const styles = StyleSheet.create({
   swapIcon: { color: '#385763', fontSize: 16 },
   routeMetrics: { marginTop: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'center' },
   metric: { width: '45%', alignItems: 'center' },
+  metricWithAvailability: { width: '33%' },
   metricValue: { color: '#121212', fontFamily: 'Poppins_500Medium', fontSize: 13 },
   metricLabel: { color: '#4A4A4A', fontFamily: 'Poppins_400Regular', fontSize: 8 },
+  metricLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 3 },
+  metricInfoButton: { width: 13, height: 13, alignItems: 'center', justifyContent: 'center', borderRadius: 7, backgroundColor: '#D7E5E9' },
+  metricInfoText: { color: '#385763', fontFamily: 'Poppins_500Medium', fontSize: 8, lineHeight: 11 },
+  availabilityCaption: { marginTop: 6, color: '#4A4A4A', fontFamily: 'Poppins_400Regular', fontSize: 8, textAlign: 'center' },
   metricDivider: { width: 1, height: 26, backgroundColor: '#BEBBB8' },
   vehicleCard: { minHeight: 142, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10, borderRadius: 6, backgroundColor: '#EAE7E4' },
   vehicleCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 },

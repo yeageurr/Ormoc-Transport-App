@@ -51,6 +51,11 @@ export type CommuterDelayNotice = {
   details: string | null;
 };
 
+export type RouteAvailability = {
+  route_id: number;
+  available_count: number;
+};
+
 const API_URL = process.env.EXPO_PUBLIC_API_URL?.replace(/\/$/, '');
 
 async function getPublicData<T>(path: string): Promise<T> {
@@ -62,5 +67,6 @@ async function getPublicData<T>(path: string): Promise<T> {
 
 export const getCommuterRoutes = () => getPublicData<CommuterRoute[]>('/routes');
 export const getLiveCommuterVehicles = () => getPublicData<CommuterVehicle[]>('/vehicles/live');
+export const getRouteAvailability = () => getPublicData<RouteAvailability[]>('/route-availability');
 export const getTerminalGeofence = () => getPublicData<TerminalGeofence>('/terminal-geofence');
 export const getActiveDelayNotices = () => getPublicData<CommuterDelayNotice[]>('/delay-notices');
