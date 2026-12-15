@@ -191,6 +191,8 @@ export default function Dashboard() {
   const outgoingTrips = tripData?.outgoing || [];
   const incomingTrips = tripData?.incoming || [];
   const recentTrips = tripData?.recent || [];
+  const routeCountsById = new Map((tripData?.route_counts || []).map((count) => [count.route_id, count]));
+  const showRouteCounts = tripData !== null && !tripsHasLoadError && !tripsRefreshError;
   const isRefreshing = isOverviewRefreshing || isTripsRefreshing;
 
   return (
@@ -202,14 +204,20 @@ export default function Dashboard() {
 
       {routes.length > 0 && (
         <div className="mb-6 grid grid-cols-1 gap-3 [&_span]:!text-slate-800 sm:grid-cols-2 xl:grid-cols-3">
-          {routes.map((route) => (
-            <StatCard
+          {routes.map((route) => {
+            const routeCount = routeCountsById.get(route.route_id);
+            const subtext = showRouteCounts ? <>
+              <span>available vehicles</span>
+              <br />
+              <span>Heading out: {routeCount?.outgoing_count ?? 0} · Returning: {routeCount?.returning_count ?? 0}</span>
+            </> : "available vehicles";
+            return <StatCard
               key={route.route_id}
               label={routeLabel(route.route_id, routeNames)}
               value={route.available_count}
-              subtext="available vehicles"
-            />
-          ))}
+              subtext={subtext}
+            />;
+          })}
         </div>
       )}
 

@@ -202,6 +202,24 @@ def _assemble_dashboard_trips(
   now = _as_utc(generated_at)
   outgoing = []
   incoming = []
+  route_count_map = {}
+
+  for trip in live_trips:
+    if trip.is_test or trip.is_complete or trip.status not in (TripStatus.OUTGOING, TripStatus.RETURNING):
+      continue
+    counts = route_count_map.setdefault(trip.route_id, {"outgoing_count": 0, "returning_count": 0})
+    if trip.status == TripStatus.OUTGOING:
+      counts["outgoing_count"] += 1
+    else:
+      counts["returning_count"] += 1
+
+  route_counts = [
+    {
+      "route_id": route_id,
+      **route_count_map[route_id],
+    }
+    for route_id in sorted(route_count_map)
+  ]
 
   for trip in live_trips:
     if trip.is_test:
@@ -256,6 +274,7 @@ def _assemble_dashboard_trips(
     generated_at=now,
     incoming_distance_meters=INCOMING_DISTANCE_METERS,
     fresh_seconds=FRESH_SECONDS,
+    route_counts=route_counts,
     outgoing=outgoing,
     incoming=incoming,
     recent=recent,

@@ -32,10 +32,17 @@ class DashboardRecentTrip(BaseModel):
   auto_ended: bool
 
 
+class DashboardRouteCount(BaseModel):
+  route_id: int
+  outgoing_count: int
+  returning_count: int
+
+
 class DashboardTripsResponse(BaseModel):
   generated_at: datetime
   incoming_distance_meters: int
   fresh_seconds: int
+  route_counts: list[DashboardRouteCount]
   outgoing: list[DashboardOutgoingTrip]
   incoming: list[DashboardIncomingTrip]
   recent: list[DashboardRecentTrip]
