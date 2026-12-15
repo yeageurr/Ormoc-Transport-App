@@ -22,6 +22,10 @@ class DashboardIncomingTrip(DashboardOutgoingTrip):
   distance_to_terminal_meters: int
 
 
+class DashboardAttentionTrip(DashboardOutgoingTrip):
+  distance_to_terminal_meters: int | None
+
+
 class DashboardRecentTrip(BaseModel):
   trip_id: int
   plate_number: str
@@ -48,6 +52,7 @@ class DashboardTripsResponse(BaseModel):
   route_counts: list[DashboardRouteCount]
   outgoing: list[DashboardOutgoingTrip]
   incoming: list[DashboardIncomingTrip]
+  attention: list[DashboardAttentionTrip]
   recent: list[DashboardRecentTrip]
 
 

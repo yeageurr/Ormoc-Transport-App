@@ -190,6 +190,7 @@ export default function Dashboard() {
   const routes = overview?.routes || [];
   const outgoingTrips = tripData?.outgoing || [];
   const incomingTrips = tripData?.incoming || [];
+  const attentionTrips = tripData?.attention || [];
   const recentTrips = tripData?.recent || [];
   const routeCountsById = new Map((tripData?.route_counts || []).map((count) => [count.route_id, count]));
   const showRouteCounts = tripData !== null && !tripsHasLoadError && !tripsRefreshError;
@@ -237,6 +238,19 @@ export default function Dashboard() {
           variant="incoming"
           trips={incomingTrips}
           emptyMessage={`No vehicles within ${tripData?.incoming_distance_meters} m of the terminal.`}
+          isLoading={isTripsLoading}
+          hasLoadError={tripsHasLoadError}
+          refreshError={tripsRefreshError}
+          onViewDetails={(trip) => setSelectedTripId(trip.trip_id)}
+        />
+      </div>
+
+      <div className="mb-6">
+        <TripsTable
+          title="Returning, needs attention"
+          variant="attention"
+          trips={attentionTrips}
+          emptyMessage="No returning vehicles need attention."
           isLoading={isTripsLoading}
           hasLoadError={tripsHasLoadError}
           refreshError={tripsRefreshError}
