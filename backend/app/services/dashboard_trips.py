@@ -21,6 +21,7 @@ from app.schemas.dashboard_trips import (
 
 INCOMING_DISTANCE_METERS = 250
 FRESH_SECONDS = 120
+OVERDUE_MULTIPLIER = 1.5
 RECENT_LIMIT = 10
 EARTH_RADIUS_METERS = 6_371_000
 
@@ -178,6 +179,14 @@ def _make_live_trip(
   ):
     eta_minutes = float(eta.predicted_eta_minutes) if eta.predicted_eta_minutes is not None else None
 
+  elapsed_minutes = round((now - _as_utc(trip.time_departed)).total_seconds() / 60, 1)
+  route_average = trip.route.average_travel_duration
+  average_duration_minutes = float(route_average) if route_average is not None else None
+  overdue = False
+  if average_duration_minutes is not None and average_duration_minutes > 0:
+    # Elapsed time includes paused time; it does not subtract trip pauses.
+    overdue = elapsed_minutes > average_duration_minutes * OVERDUE_MULTIPLIER
+
   return {
     "trip_id": trip.trip_id,
     "plate_number": plate_number,
@@ -186,7 +195,9 @@ def _make_live_trip(
     "origin_terminal_name": trip.route.origin.terminal_name,
     "destination_name": trip.route.destination.name,
     "time_departed": trip.time_departed,
-    "elapsed_minutes": round((now - _as_utc(trip.time_departed)).total_seconds() / 60, 1),
+    "elapsed_minutes": elapsed_minutes,
+    "overdue": overdue,
+    "average_duration_minutes": average_duration_minutes,
     "eta_minutes": eta_minutes,
   }
 
