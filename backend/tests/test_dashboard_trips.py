@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from inspect import signature
 from types import SimpleNamespace
 
@@ -9,11 +10,12 @@ from sqlalchemy.dialects import postgresql
 from app.database import get_db
 from app.enums import AccountRole, TripStatus
 from app.routers.dashboard_trips import read_dashboard_trip_detail, read_dashboard_trips
-from app.schemas.dashboard_trips import DashboardTripDetailResponse, DashboardTripsResponse
+from app.schemas.dashboard_trips import DashboardRecentTrip, DashboardTripDetailResponse, DashboardTripsResponse
 from app.services.dashboard_trips import (
   FRESH_SECONDS,
   INCOMING_DISTANCE_METERS,
   RECENT_LIMIT,
+  OVERDUE_MULTIPLIER,
   _assemble_dashboard_trips,
   _build_latest_eta_statement,
   _build_latest_gps_statement,
@@ -42,6 +44,7 @@ def _trip(
   latitude=11.005,
   longitude=124.607,
   recorded_at=None,
+  average_duration=None,
 ):
   origin = SimpleNamespace(
     terminal_name="Ormoc Terminal",
@@ -51,7 +54,12 @@ def _trip(
     max_longitude=124.61,
   )
   destination = SimpleNamespace(name="Albuera")
-  route = SimpleNamespace(route_id=4, origin=origin, destination=destination)
+  route = SimpleNamespace(
+    route_id=4,
+    origin=origin,
+    destination=destination,
+    average_travel_duration=average_duration,
+  )
   vehicle = SimpleNamespace(plate_number=f"ABC{trip_id}", body_number=f"B{trip_id}")
   trip = SimpleNamespace(
     trip_id=trip_id,
@@ -262,6 +270,74 @@ def test_elapsed_minutes_is_rounded_to_one_decimal():
   result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
 
   assert result.outgoing[0].elapsed_minutes == 12.4
+
+
+@pytest.mark.parametrize(
+  "elapsed, expected_overdue",
+  [
+    (30.1, True),
+    (30.0, False),
+    (29.9, False),
+  ],
+)
+def test_overdue_uses_rounded_elapsed_and_decimal_route_average(elapsed, expected_overdue):
+  trip, _ = _trip(
+    1,
+    status=TripStatus.OUTGOING,
+    time_departed=NOW - timedelta(minutes=elapsed),
+    average_duration=Decimal("20"),
+  )
+
+  result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
+
+  assert OVERDUE_MULTIPLIER == 1.5
+  assert result.outgoing[0].elapsed_minutes == elapsed
+  assert result.outgoing[0].average_duration_minutes == 20.0
+  assert result.outgoing[0].overdue is expected_overdue
+
+
+@pytest.mark.parametrize("average_duration", [None, Decimal("0"), Decimal("-1")])
+def test_overdue_is_false_for_null_or_nonpositive_route_average(average_duration):
+  trip, _ = _trip(
+    1,
+    status=TripStatus.OUTGOING,
+    time_departed=NOW - timedelta(minutes=45),
+    average_duration=average_duration,
+  )
+
+  result = _assemble_dashboard_trips([trip], [], {}, {}, generated_at=NOW)
+
+  assert result.outgoing[0].overdue is False
+  assert result.outgoing[0].average_duration_minutes == (
+    float(average_duration) if average_duration is not None else None
+  )
+
+
+def test_incoming_trip_uses_same_overdue_rule_and_live_fields_are_preserved():
+  trip, ping = _trip(
+    1,
+    status=TripStatus.RETURNING,
+    time_departed=NOW - timedelta(minutes=30, seconds=6),
+    average_duration=Decimal("20"),
+  )
+
+  result = _assemble_dashboard_trips([trip], [], {trip.trip_id: ping}, {}, generated_at=NOW)
+
+  assert len(result.incoming) == 1
+  incoming = result.incoming[0]
+  assert incoming.overdue is True
+  assert incoming.average_duration_minutes == 20.0
+  assert incoming.elapsed_minutes == 30.1
+  assert incoming.trip_id == 1
+  assert incoming.plate_number == "ABC1"
+  assert incoming.body_number == "B1"
+  assert incoming.route_id == 4
+  assert incoming.origin_terminal_name == "Ormoc Terminal"
+  assert incoming.destination_name == "Albuera"
+  assert incoming.eta_minutes is None
+  assert incoming.distance_to_terminal_meters == 0
+  assert "overdue" not in DashboardRecentTrip.model_fields
+  assert "average_duration_minutes" not in DashboardRecentTrip.model_fields
 
 
 def test_recent_trips_are_newest_first_limited_and_show_auto_ended():

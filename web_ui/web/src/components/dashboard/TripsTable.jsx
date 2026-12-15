@@ -31,12 +31,19 @@ const vehicleCell = (trip) => (
 
 const routeCell = (trip) => `${trip.origin_terminal_name} → ${trip.destination_name}`;
 
+const elapsedCell = (trip) => (
+  <span className="inline-flex items-center gap-2 whitespace-nowrap">
+    {formatMinutes(trip.elapsed_minutes)}
+    {trip.overdue && <span title={`Expected about ${formatMinutes(trip.average_duration_minutes)}`} className="rounded-full border border-[#f2d9a8] bg-[#fff8e8] px-2 py-0.5 text-[11px] font-medium text-[#8a5b12]">Overdue</span>}
+  </span>
+);
+
 const columnsByVariant = {
   outgoing: [
     { key: "vehicle", label: "Vehicle", render: vehicleCell },
     { key: "route", label: "Route", render: routeCell },
     { key: "departed", label: "Departed", render: (trip) => formatTime(trip.time_departed) },
-    { key: "elapsed", label: "Elapsed", render: (trip) => formatMinutes(trip.elapsed_minutes) },
+    { key: "elapsed", label: "Elapsed", render: elapsedCell },
     {
       key: "eta",
       label: "ETA",
@@ -49,7 +56,7 @@ const columnsByVariant = {
     { key: "vehicle", label: "Vehicle", render: vehicleCell },
     { key: "route", label: "Route", render: routeCell },
     { key: "departed", label: "Departed", render: (trip) => formatTime(trip.time_departed) },
-    { key: "elapsed", label: "Elapsed", render: (trip) => formatMinutes(trip.elapsed_minutes) },
+    { key: "elapsed", label: "Elapsed", render: elapsedCell },
     {
       key: "eta",
       label: "ETA",
