@@ -152,6 +152,58 @@ def test_test_trips_are_filtered_from_live_and_recent_lists():
   assert result.recent == []
 
 
+def test_route_counts_include_live_directions_and_exclude_test_and_completed_trips():
+  outgoing_one, outgoing_one_ping = _trip(1, status=TripStatus.OUTGOING)
+  outgoing_two, outgoing_two_ping = _trip(2, status=TripStatus.OUTGOING)
+  returning, returning_ping = _trip(3, status=TripStatus.RETURNING)
+  test_trip, test_ping = _trip(4, status=TripStatus.OUTGOING, is_test=True)
+  completed_trip, completed_ping = _trip(5, status=TripStatus.RETURNING, is_complete=True)
+  other_route_trip, other_route_ping = _trip(6, status=TripStatus.OUTGOING)
+  other_route_trip.route_id = 2
+
+  result = _assemble_dashboard_trips(
+    [outgoing_one, outgoing_two, returning, test_trip, completed_trip, other_route_trip],
+    [],
+    {
+      1: outgoing_one_ping,
+      2: outgoing_two_ping,
+      3: returning_ping,
+      4: test_ping,
+      5: completed_ping,
+      6: other_route_ping,
+    },
+    {},
+    generated_at=NOW,
+  )
+
+  assert [count.model_dump() for count in result.route_counts] == [
+    {"route_id": 2, "outgoing_count": 1, "returning_count": 0},
+    {"route_id": 4, "outgoing_count": 2, "returning_count": 1},
+  ]
+
+
+def test_route_counts_include_far_away_returning_trip_outside_incoming_list():
+  far_trip, far_ping = _trip(1, status=TripStatus.RETURNING, latitude=10.99, longitude=124.607)
+
+  result = _assemble_dashboard_trips(
+    [far_trip], [], {far_trip.trip_id: far_ping}, {}, generated_at=NOW
+  )
+
+  assert result.incoming == []
+  assert [count.model_dump() for count in result.route_counts] == [
+    {"route_id": 4, "outgoing_count": 0, "returning_count": 1},
+  ]
+
+
+def test_route_counts_are_empty_without_qualifying_live_trips():
+  test_trip, _ = _trip(1, is_test=True)
+  completed_trip, _ = _trip(2, is_complete=True)
+
+  result = _assemble_dashboard_trips([test_trip, completed_trip], [], {}, {}, generated_at=NOW)
+
+  assert result.route_counts == []
+
+
 @pytest.mark.parametrize(
   "prediction, expected",
   [
