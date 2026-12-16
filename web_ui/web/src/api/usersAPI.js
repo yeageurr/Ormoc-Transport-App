@@ -12,13 +12,6 @@ export const getDriver = async (userId) => {
   return response.data;
 };
 
-// Admin: create a new driver account (Add User)
-export const createDriver = async (payload) => {
-  // Include exactly one of `vehicle` (new) or `vehicle_id` (borrow existing).
-  const response = await axiosClient.post("/accounts/drivers", payload);
-  return response.data;
-};
-
 export const getBorrowableVehicles = async () => {
   const response = await axiosClient.get("/vehicles/borrowable");
   return response.data;

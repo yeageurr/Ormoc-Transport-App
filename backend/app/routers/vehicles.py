@@ -8,7 +8,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.models.trip import Trip
 from app.schemas.vehicle import (
-  VehicleCreate, VehicleUpdate, VehicleResponse, VehicleAdminResponse,
+  VehicleUpdate, VehicleResponse, VehicleAdminResponse,
   VehicleOwnershipTransfer, VehicleBorrowerCreate,
 )
 from app.schemas.user import UserResponse
@@ -97,59 +97,6 @@ def list_eligible_borrowers(
     .order_by(User.first_name.asc(), User.last_name.asc())
     .all()
   )
-
-
-@router.post("", response_model=VehicleResponse, status_code=status.HTTP_201_CREATED)
-def create_vehicle(
-  payload: VehicleCreate,
-  db: Session = Depends(get_db),
-  admin: Account = Depends(require_role(AccountRole.ADMIN)),
-):
-  owner = db.query(User).filter(User.user_id == payload.owner_id).with_for_update().first()
-  if owner is None:
-    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Owner (driver) not found")
-
-  if owner.account.status != AccountStatus.ACTIVE:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="Only an active driver account can be assigned a vehicle",
-    )
-
-  existing_vehicle_for_owner = db.query(Vehicle).filter(Vehicle.owner_id == payload.owner_id).first()
-  if existing_vehicle_for_owner:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="This driver already owns a vehicle — ownership is strictly one vehicle per driver",
-    )
-
-  existing_plate = db.query(Vehicle).filter(Vehicle.plate_number == payload.plate_number).first()
-  if existing_plate:
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Plate number already registered")
-
-  existing_body_number = db.query(Vehicle).filter(Vehicle.body_number == payload.body_number).first()
-  if existing_body_number:
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Body number already registered")
-
-  vehicle = Vehicle(
-    owner_id=payload.owner_id,
-    body_color=payload.body_color,
-    body_number=payload.body_number,
-    plate_number=payload.plate_number,
-    vehicle_type=payload.vehicle_type,
-    registry_expiration=payload.registry_expiration,
-    is_registered=True,
-  )
-  db.add(vehicle)
-  db.commit()
-  db.refresh(vehicle)
-
-
-  log_action(
-    db, admin.account_id, AuditAction.CREATE, "vehicles", vehicle.vehicle_id,
-    f"Created vehicle {vehicle.plate_number} for {owner.first_name} {owner.last_name}",
-  )
-
-  return vehicle
 
 
 @router.get("", response_model=list[VehicleAdminResponse])

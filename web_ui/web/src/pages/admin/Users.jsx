@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo } from "react";
-import AddUserModal from "../../components/modals/AddUserModal";
 import EditDriverDetailsModal from "../../components/modals/EditDriverDetailsModal";
 import UserActionConfirmModal from "../../components/modals/UserActionConfirmModal";
 import Toast from "../../components/ui/Toast";
@@ -10,13 +9,11 @@ import {
   deleteDriver,
 } from "../../api/usersAPI";
 import { Pencil, Power, RotateCcw, Trash2, Users as UsersIcon } from 'lucide-react';
-import { AdminSearchField, adminCreateButtonClassName, adminFilterClassName } from "../../components/ui/AdminToolbarControls";
+import { AdminSearchField, adminFilterClassName } from "../../components/ui/AdminToolbarControls";
 import setTitle from "../../components/pageTitle";
 
 export default function Users() {
   setTitle('Driver Accounts');
-  const [isAddUserModalOpen, setShowAddUserModal] = useState(false)
-
   const [drivers, setDrivers] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -121,12 +118,6 @@ export default function Users() {
               </option>
             ))}
           </select>
-          <button
-            className={adminCreateButtonClassName}
-            onClick={() => {setShowAddUserModal(true)}}
-          >
-            Add Driver
-          </button>
         </div>
 
         {error && (
@@ -229,16 +220,6 @@ export default function Users() {
           )}
         </div>
 
-        <AddUserModal
-          isOpen={isAddUserModalOpen}
-          onClose={() => setShowAddUserModal(false)}
-          onSuccess={async (driver) => {
-            await loadDrivers();
-            setShowAddUserModal(false);
-            showToast("success", `${driver.first_name} ${driver.last_name} was created successfully.`);
-          }}
-          onError={(message) => showToast("error", message)}
-        />
         {editingDriver && <EditDriverDetailsModal
           driver={editingDriver}
           onClose={() => setEditingDriver(null)}

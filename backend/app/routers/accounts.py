@@ -1,4 +1,3 @@
-import secrets
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -10,13 +9,10 @@ from app.models.account import Account
 from app.models.user import User
 from app.models.trip import Trip
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
-from app.schemas.user import DriverCreate, DriverAdminResponse, DriverAdminUpdate, UserResponse
+from app.schemas.user import DriverAdminResponse, DriverAdminUpdate, UserResponse
 from app.schemas.vehicle import VehicleResponse
-from app.core.security import hash_password
 from app.core.permissions import require_role
-from app.services.account_service import generate_account_code, generate_driver_id
-from app.enums import AccountRole, AccountStatus, VehicleActivityStatus
-from app.services.account_activity_email import notify_admin_user_created
+from app.enums import AccountRole, AccountStatus
 from app.services.account_activity_email import notify_driver_profile_updated
 
 router = APIRouter()
@@ -118,122 +114,6 @@ def _admin_driver_response(driver: User) -> dict:
     if driver.active_vehicle else None
   )
   return response
-
-
-@router.post("/drivers", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def create_driver(
-  payload: DriverCreate,
-  db: Session = Depends(get_db),
-  admin: Account = Depends(require_role(AccountRole.ADMIN)),
-):
-
-  existing_account = db.query(Account).filter(Account.username == payload.contact_number).first()
-  existing_driver_phone = db.query(User).filter(User.contact_number == payload.contact_number).first()
-  if existing_account or existing_driver_phone:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="An account with this contact number already exists",
-    )
-
-  existing_license = db.query(User).filter(User.license_num == payload.license_num).first()
-  if existing_license:
-    raise HTTPException(
-      status_code=status.HTTP_400_BAD_REQUEST,
-      detail="A driver with this license number already exists",
-    )
-
-  if payload.email and db.query(Account).filter(Account.email == payload.email).first():
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An account with this email already exists")
-  if payload.email and db.query(User).filter(User.email == payload.email).first():
-    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="A user with this email already exists")
-
-  if payload.vehicle:
-    if db.query(Vehicle).filter(func.upper(Vehicle.plate_number) == payload.vehicle.plate_number.upper()).first():
-      raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Plate number already registered")
-    if db.query(Vehicle).filter(Vehicle.body_number == payload.vehicle.body_number).first():
-      raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Body number already registered")
-
-  borrowed_vehicle = None
-  if payload.vehicle_id is not None:
-    borrowed_vehicle = db.query(Vehicle).filter(Vehicle.vehicle_id == payload.vehicle_id).with_for_update().first()
-    if borrowed_vehicle is None:
-      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected vehicle not found")
-    if borrowed_vehicle.owner.account.status != AccountStatus.ACTIVE:
-      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Vehicle owner account is not active")
-    if borrowed_vehicle.activity_status != VehicleActivityStatus.ACTIVE:
-      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Selected vehicle is not currently available")
-
-  temp_password = payload.password or generate_temp_password(payload.contact_number)
-
-  account = Account(
-    account_code=generate_account_code(db),
-    username=payload.contact_number,
-    email=payload.email,
-    password_hash=hash_password(temp_password),
-    role=AccountRole.DRIVER,
-    status=AccountStatus.ACTIVE,
-    must_change_password=True,
-  )
-  db.add(account)
-  db.flush()  # get account.account_id before creating the linked User row
-
-  driver = User(
-    driver_id=generate_driver_id(db),
-    account_id=account.account_id,
-    first_name=payload.first_name,
-    last_name=payload.last_name,
-    contact_number=payload.contact_number,
-    email=payload.email,
-    license_num=payload.license_num,
-    license_expiry=payload.license_expiry,
-  )
-  db.add(driver)
-  db.flush()
-  created_vehicle = None
-  if payload.vehicle:
-    created_vehicle = Vehicle(
-      owner_id=driver.user_id,
-      body_color=payload.vehicle.body_color,
-      body_number=payload.vehicle.body_number,
-      plate_number=payload.vehicle.plate_number.upper(),
-      vehicle_type=payload.vehicle.vehicle_type,
-      registry_expiration=payload.vehicle.registry_expiration,
-      is_registered=True,
-    )
-    db.add(created_vehicle)
-  elif borrowed_vehicle is not None:
-    borrowed_vehicle.borrower_assignments.append(
-      VehicleBorrowerAssignment(borrower=driver)
-    )
-  db.commit()
-  db.refresh(driver)
-
-  from app.services.audit_service import log_action
-  from app.enums import AuditAction
-  log_action(
-    db, admin.account_id, AuditAction.CREATE, "users", driver.user_id,
-    f"Created driver account for {payload.first_name} {payload.last_name} ({payload.contact_number})",
-    context={"account_id": account.account_id, "user_id": driver.user_id, "role": "driver"},
-  )
-  if created_vehicle is not None:
-    log_action(
-      db, admin.account_id, AuditAction.CREATE, "vehicles", created_vehicle.vehicle_id,
-      f"Created vehicle {created_vehicle.plate_number} for {payload.first_name} {payload.last_name}",
-      context={"account_id": account.account_id, "user_id": driver.user_id, "vehicle_id": created_vehicle.vehicle_id},
-    )
-  elif borrowed_vehicle is not None:
-    log_action(
-      db, admin.account_id, AuditAction.UPDATE, "vehicles", borrowed_vehicle.vehicle_id,
-      f"Assigned borrowed vehicle {borrowed_vehicle.plate_number} to {payload.first_name} {payload.last_name}",
-      context={"account_id": account.account_id, "user_id": driver.user_id, "vehicle_id": borrowed_vehicle.vehicle_id, "owner_id": borrowed_vehicle.owner_id},
-    )
-  notify_admin_user_created(admin)
-
-  # In a real deployment this would be relayed to the admin creating the
-  # account (e.g. displayed once in the UI), not returned in the API response.
-  print(f"[seed] Temp password for {payload.contact_number}: {temp_password}")
-
-  return driver
 
 
 @router.get("/drivers", response_model=list[DriverAdminResponse])
