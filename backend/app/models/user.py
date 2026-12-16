@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
@@ -14,6 +14,12 @@ if TYPE_CHECKING:
 
 class User(Base):
   __tablename__ = "users"
+  __table_args__ = (
+    CheckConstraint(
+      "application_status IN ('pending','approved','rejected')",
+      name="ck_users_application_status",
+    ),
+  )
 
   user_id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
   # Public identifier shown to drivers.  This is deliberately separate from
@@ -28,9 +34,18 @@ class User(Base):
   email: Mapped[str | None] = mapped_column(String(255), unique=True)
   license_num: Mapped[str] = mapped_column(String(13), unique=True, nullable=False)
   license_expiry: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+  application_status: Mapped[str] = mapped_column(String(20), nullable=False)
+  reviewed_by: Mapped[int | None] = mapped_column(
+    ForeignKey("accounts.account_id", name="fk_users_reviewed_by_accounts"),
+    nullable=True,
+  )
+  reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+  rejection_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+  profile_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+  license_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
   # Relationships
-  account: Mapped["Account"] = relationship(back_populates="user")
+  account: Mapped["Account"] = relationship(back_populates="user", foreign_keys=[account_id])
   vehicle: Mapped["Vehicle"] = relationship(
     back_populates="owner", foreign_keys="Vehicle.owner_id", uselist=False
   )

@@ -36,7 +36,7 @@ class Account(Base):
 
 
   # Relationships
-  user: Mapped["User"] = relationship(back_populates="account", uselist=False)
+  user: Mapped["User"] = relationship(back_populates="account", uselist=False, foreign_keys="User.account_id")
   terminal: Mapped["Terminal"] = relationship(back_populates="admin", uselist=False)
   notifications: Mapped[list["Notification"]] = relationship(back_populates="recipient")
   audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="actor")
