@@ -32,6 +32,14 @@ export type CommuterVehicle = {
   recorded_at: string;
 };
 
+export type CommuterVehicleDriverProfile = {
+  driver_name: string;
+  license_number_masked: string;
+  license_expiry: string;
+  license_status: 'valid' | 'expired';
+  photo_url: string | null;
+};
+
 export type TerminalGeofence = {
   terminal_name: string;
   min_latitude: number;
@@ -67,6 +75,7 @@ async function getPublicData<T>(path: string): Promise<T> {
 
 export const getCommuterRoutes = () => getPublicData<CommuterRoute[]>('/routes');
 export const getLiveCommuterVehicles = () => getPublicData<CommuterVehicle[]>('/vehicles/live');
+export const getVehicleDriverProfile = (vehicleId: number) => getPublicData<CommuterVehicleDriverProfile>(`/vehicles/${vehicleId}/driver`);
 export const getRouteAvailability = () => getPublicData<RouteAvailability[]>('/route-availability');
 export const getTerminalGeofence = () => getPublicData<TerminalGeofence>('/terminal-geofence');
 export const getActiveDelayNotices = () => getPublicData<CommuterDelayNotice[]>('/delay-notices');
