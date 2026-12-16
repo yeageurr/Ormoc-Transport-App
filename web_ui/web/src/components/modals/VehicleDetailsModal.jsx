@@ -65,7 +65,7 @@ function PersonStatus({ value }) {
   return <span className={`${badgeBase} ${tone}`}>{titleCase(value)}</span>;
 }
 
-export default function VehicleDetailsModal({ vehicle, onClose, onEdit }) {
+export default function VehicleDetailsModal({ vehicle, onClose }) {
   const [drivers, setDrivers] = useState([]);
   const [showAllBorrowers, setShowAllBorrowers] = useState(false);
 
@@ -145,7 +145,6 @@ export default function VehicleDetailsModal({ vehicle, onClose, onEdit }) {
 
         <footer className="flex justify-end gap-2 border-t border-[#d4e4eb] bg-white px-4 py-2.5 sm:px-5">
           <button type="button" onClick={onClose} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#aebfc7] bg-white px-4 text-[13px] font-medium text-[#29485a] hover:bg-[#f4f8fa]">Close</button>
-          <button type="button" onClick={onEdit} className="inline-flex min-h-9 items-center justify-center rounded-md border-0 bg-[#168dff] px-4 text-[13px] font-semibold text-white hover:bg-[#0876db]">Edit Vehicle</button>
         </footer>
       </section>
     </div>

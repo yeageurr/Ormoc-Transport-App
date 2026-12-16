@@ -1,14 +1,12 @@
 import { useState, useEffect, useMemo } from "react";
-import EditDriverDetailsModal from "../../components/modals/EditDriverDetailsModal";
 import UserActionConfirmModal from "../../components/modals/UserActionConfirmModal";
 import Toast from "../../components/ui/Toast";
 import {
   getDrivers,
   suspendDriver,
   reactivateDriver,
-  deleteDriver,
 } from "../../api/usersAPI";
-import { Pencil, Power, RotateCcw, Trash2, Users as UsersIcon } from 'lucide-react';
+import { Power, RotateCcw, Users as UsersIcon } from 'lucide-react';
 import { AdminSearchField, adminFilterClassName } from "../../components/ui/AdminToolbarControls";
 import setTitle from "../../components/pageTitle";
 
@@ -21,7 +19,6 @@ export default function Users() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [actioningId, setActioningId] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
-  const [editingDriver, setEditingDriver] = useState(null);
   const [toast, setToast] = useState(null);
 
   const UserAccountStatus = [
@@ -68,13 +65,11 @@ export default function Users() {
     try {
       if (type === "reactivate") {
         await reactivateDriver(driver.user_id);
-      } else if (type === "suspend") {
-        await suspendDriver(driver.user_id);
       } else {
-        await deleteDriver(driver.user_id);
+        await suspendDriver(driver.user_id);
       }
       await loadDrivers();
-      const verb = type === "reactivate" ? "reactivated" : type === "suspend" ? "suspended" : "deactivated";
+      const verb = type === "reactivate" ? "reactivated" : "suspended";
       showToast("success", `${driver.first_name} ${driver.last_name} has been ${verb}.`);
     } catch (err) {
       await loadDrivers();
@@ -167,26 +162,12 @@ export default function Users() {
                     <td className="px-[9px] py-0">
                       <div className="flex items-center gap-2">
                         <button
-                          title="Edit driver account details"
-                          aria-label={`Edit driver account details for ${driver.first_name} ${driver.last_name}`}
-                          className="rounded p-1.5 text-[#0879ac] transition-colors hover:bg-[#e8f6fc] disabled:opacity-40"
-                          disabled={actioningId === driver.user_id}
-                          onClick={() => setEditingDriver(driver)}
-                        ><Pencil size={15} /></button>
-                        <button
                           title={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"}
                           aria-label={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"}
                           className="rounded p-1.5 text-[#b57600] transition-colors hover:bg-[#fff4d9] disabled:opacity-40"
                           disabled={actioningId === driver.user_id}
                           onClick={() => setPendingAction({ type: driver.account?.status === "active" ? "suspend" : "reactivate", driver })}
                         >{driver.account?.status === "active" ? <Power size={15} /> : <RotateCcw size={15} />}</button>
-                        <button
-                          title="Deactivate User"
-                          aria-label="Deactivate User"
-                          className="rounded p-1.5 text-[#c1363b] transition-colors hover:bg-[#fff0f0] disabled:opacity-40"
-                          disabled={actioningId === driver.user_id || driver.account?.status === "disabled"}
-                          onClick={() => setPendingAction({ type: "delete", driver })}
-                        ><Trash2 size={15} /></button>
                       </div>
                     </td>
                   </tr>
@@ -209,9 +190,7 @@ export default function Users() {
                     <div className="col-span-2 min-w-0"><dt className="text-[#718792]">Email</dt><dd className="m-0 break-all text-[#29485a]">{driver.email || "—"}</dd></div>
                   </dl>
                   <div className="mt-3 flex justify-end gap-2 border-t border-[#e3edf1] pt-2">
-                    <button title="Edit driver account details" aria-label={`Edit driver account details for ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#0879ac] hover:bg-[#e8f6fc] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setEditingDriver(driver)}><Pencil size={18} /></button>
                     <button title={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} aria-label={driver.account?.status === "active" ? "Suspend User" : "Reactivate User"} className="h-11 w-11 rounded text-[#b57600] hover:bg-[#fff4d9] disabled:opacity-40" disabled={actioningId === driver.user_id} onClick={() => setPendingAction({ type: driver.account?.status === "active" ? "suspend" : "reactivate", driver })}>{driver.account?.status === "active" ? <Power size={18} /> : <RotateCcw size={18} />}</button>
-                    <button title="Deactivate User" aria-label={`Deactivate ${driver.first_name} ${driver.last_name}`} className="h-11 w-11 rounded text-[#c1363b] hover:bg-[#fff0f0] disabled:opacity-40" disabled={actioningId === driver.user_id || driver.account?.status === "disabled"} onClick={() => setPendingAction({ type: "delete", driver })}><Trash2 size={18} /></button>
                   </div>
                 </article>
               ))}
@@ -220,15 +199,6 @@ export default function Users() {
           )}
         </div>
 
-        {editingDriver && <EditDriverDetailsModal
-          driver={editingDriver}
-          onClose={() => setEditingDriver(null)}
-          onSuccess={async () => {
-            await loadDrivers();
-            setEditingDriver(null);
-            showToast("success", "Driver account details were updated.");
-          }}
-        />}
         <UserActionConfirmModal
           action={pendingAction?.type}
           driver={pendingAction?.driver}

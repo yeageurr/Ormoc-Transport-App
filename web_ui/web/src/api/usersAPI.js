@@ -17,12 +17,6 @@ export const getBorrowableVehicles = async () => {
   return response.data;
 };
 
-// Admin: edit driver account/profile details only. Vehicle changes use vehiclesAPI.
-export const updateDriver = async (userId, payload) => {
-  const response = await axiosClient.patch(`/accounts/drivers/${userId}`, payload);
-  return response.data;
-};
-
 // Admin: suspend a driver account
 export const suspendDriver = async (userId) => {
   const response = await axiosClient.patch(`/accounts/drivers/${userId}/suspend`);
@@ -32,11 +26,5 @@ export const suspendDriver = async (userId) => {
 // Admin: reactivate a previously suspended or disabled driver
 export const reactivateDriver = async (userId) => {
   const response = await axiosClient.patch(`/accounts/drivers/${userId}/reactivate`);
-  return response.data;
-};
-
-// Admin: soft-delete a driver (flips status to disabled, preserves history)
-export const deleteDriver = async (userId) => {
-  const response = await axiosClient.delete(`/accounts/drivers/${userId}`);
   return response.data;
 };

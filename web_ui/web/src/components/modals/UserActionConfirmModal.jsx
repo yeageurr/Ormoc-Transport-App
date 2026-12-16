@@ -3,7 +3,6 @@ import { AlertTriangle, X } from "lucide-react";
 const actionCopy = {
   suspend: { title: "Suspend user?", detail: "They will not be able to sign in until their account is reactivated.", confirm: "Suspend" },
   reactivate: { title: "Reactivate user?", detail: "This will restore the account to active so they can sign in again.", confirm: "Reactivate" },
-  delete: { title: "Deactivate user?", detail: "This preserves their trip history and blocks sign-in. You can reactivate the account later.", confirm: "Deactivate" },
 };
 
 export default function UserActionConfirmModal({ action, driver, isSubmitting, onClose, onConfirm }) {

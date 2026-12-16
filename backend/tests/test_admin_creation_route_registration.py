@@ -3,7 +3,7 @@ from app.main import app
 
 def _registered_method_paths() -> set[tuple[str, str]]:
   return {
-    (path, method.upper())
+    (method.upper(), path)
     for path, operations in app.openapi()["paths"].items()
     for method in operations
   }
@@ -12,25 +12,19 @@ def _registered_method_paths() -> set[tuple[str, str]]:
 def test_admin_driver_creation_route_is_not_registered_and_driver_management_remains():
   routes = _registered_method_paths()
 
-  assert ("/accounts/drivers", "POST") not in routes
-  assert ("/accounts/drivers", "GET") in routes
-  assert ("/accounts/drivers/{user_id}", "PATCH") in routes
-  assert ("/accounts/drivers/{user_id}/suspend", "PATCH") in routes
-  assert ("/accounts/drivers/{user_id}/reactivate", "PATCH") in routes
-  assert ("/accounts/drivers/{user_id}", "DELETE") in routes
+  assert ("POST", "/accounts/drivers") not in routes
+  assert ("GET", "/accounts/drivers") in routes
+  assert ("PATCH", "/accounts/drivers/{user_id}/suspend") in routes
+  assert ("PATCH", "/accounts/drivers/{user_id}/reactivate") in routes
 
 
 def test_vehicle_creation_route_is_not_registered_and_vehicle_management_remains():
   routes = _registered_method_paths()
 
-  assert ("/vehicles", "POST") not in routes
-  assert ("/vehicles", "GET") in routes
-  assert ("/vehicles/{vehicle_id}", "GET") in routes
-  assert ("/vehicles/{vehicle_id}", "PATCH") in routes
-  assert ("/vehicles/{vehicle_id}", "DELETE") in routes
-  assert ("/vehicles/{vehicle_id}/transfer-ownership", "POST") in routes
-  assert ("/vehicles/{vehicle_id}/borrowers", "POST") in routes
-  assert ("/vehicles/{vehicle_id}/borrowers/{borrower_id}", "DELETE") in routes
-  assert ("/vehicles/eligible-owners", "GET") in routes
-  assert ("/vehicles/eligible-borrowers", "GET") in routes
-  assert ("/vehicles/borrowable", "GET") in routes
+  assert ("POST", "/vehicles") not in routes
+  assert ("GET", "/vehicles") in routes
+  assert ("GET", "/vehicles/{vehicle_id}") in routes
+  assert ("GET", "/vehicles/eligible-owners") in routes
+  assert ("GET", "/vehicles/eligible-borrowers") in routes
+  assert ("GET", "/vehicles/borrowable") in routes
+  assert ("GET", "/vehicles/driver/mine") in routes
