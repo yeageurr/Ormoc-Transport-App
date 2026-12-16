@@ -2,11 +2,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { joinPassengerQueue, restorePassengerQueue, updatePassengerQueuePresence, type PassengerQueueSession } from '@/api/passengerQueueAPI';
-import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getRouteAvailability, getTerminalGeofence, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type RouteAvailability, type TerminalGeofence } from '@/api/publicAPI';
+import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getRouteAvailability, getTerminalGeofence, getVehicleDriverProfile, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type CommuterVehicleDriverProfile, type RouteAvailability, type TerminalGeofence } from '@/api/publicAPI';
 import CommuterLiveMap from '@/components/CommuterLiveMap';
 import PassengerQueueFlow from '@/components/PassengerQueueFlow';
 import { Ionicons } from '@expo/vector-icons';
@@ -54,6 +54,11 @@ function distanceMeters(
 
 type CommuterPosition = { latitude: number; longitude: number; accuracy: number | null };
 type VehicleDistanceSample = { distanceMeters: number; fixTimestamp: number };
+type SelectedVehicleDriverProfile = {
+  vehicleId: number;
+  profile: CommuterVehicleDriverProfile | null;
+  loading: boolean;
+};
 
 const APPROACH_RADIUS_METERS = 500;
 const APPROACH_MIN_CLOSING_DISTANCE_METERS = 20;
@@ -132,6 +137,7 @@ export default function LiveMapScreen() {
   const { height: screenHeight } = useWindowDimensions();
   const [routes, setRoutes] = useState<CommuterRoute[]>([]);
   const [vehicles, setVehicles] = useState<CommuterVehicle[]>([]);
+  const [selectedVehicleDriverProfile, setSelectedVehicleDriverProfile] = useState<SelectedVehicleDriverProfile | null>(null);
   const [availability, setAvailability] = useState<Record<number, number> | null>(null);
   const [delayNotices, setDelayNotices] = useState<CommuterDelayNotice[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<number | null>(null);
@@ -376,6 +382,33 @@ export default function LiveMapScreen() {
 
   const selectedRoute = routes.find((route) => route.route_id === selectedRouteId) ?? null;
   const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === selectedVehicleId) ?? null;
+  const currentVehicleDriverProfile = selectedVehicleDriverProfile?.vehicleId === selectedVehicleId
+    ? selectedVehicleDriverProfile
+    : null;
+  useEffect(() => {
+    if (selectedVehicleId === null) {
+      setSelectedVehicleDriverProfile(null);
+      return;
+    }
+
+    let ignoreResponse = false;
+    const vehicleId = selectedVehicleId;
+    setSelectedVehicleDriverProfile({ vehicleId, profile: null, loading: true });
+    void getVehicleDriverProfile(vehicleId).then((profile) => {
+      if (!ignoreResponse) {
+        setSelectedVehicleDriverProfile({ vehicleId, profile, loading: false });
+      }
+    }).catch(() => {
+      if (!ignoreResponse) {
+        setSelectedVehicleDriverProfile({ vehicleId, profile: null, loading: false });
+      }
+    });
+
+    return () => {
+      ignoreResponse = true;
+    };
+  }, [selectedVehicleId]);
+
   useEffect(() => {
     if (!selectedVehicle) {
       vehicleGeocodeRequestId.current += 1;
@@ -618,7 +651,13 @@ export default function LiveMapScreen() {
             <View pointerEvents="none" style={styles.handle} />
           </View>
           {selectedVehicle ? (
-            <VehicleCard vehicle={selectedVehicle} route={routes.find((route) => route.route_id === selectedVehicle.route_id) ?? selectedRoute} onClose={() => setSelectedVehicleId(null)} />
+            <VehicleCard
+              vehicle={selectedVehicle}
+              route={routes.find((route) => route.route_id === selectedVehicle.route_id) ?? selectedRoute}
+              driverProfile={currentVehicleDriverProfile?.profile ?? null}
+              driverProfileLoading={currentVehicleDriverProfile?.loading ?? selectedVehicleId !== null}
+              onClose={() => setSelectedVehicleId(null)}
+            />
           ) : selectedRoute ? (
             <RouteCard route={selectedRoute} vehicleCount={routeVehicles.length} availableCount={availability?.[selectedRoute.route_id] ?? null} onPress={() => setRoutePickerOpen(true)} />
           ) : null}
@@ -698,7 +737,7 @@ function RouteCard({ route, vehicleCount, availableCount, onPress }: { route: Co
   </Pressable>;
 }
 
-function VehicleCard({ vehicle, route, onClose }: { vehicle: CommuterVehicle; route: CommuterRoute | null; onClose: () => void }) {
+function VehicleCard({ vehicle, route, driverProfile, driverProfileLoading, onClose }: { vehicle: CommuterVehicle; route: CommuterRoute | null; driverProfile: CommuterVehicleDriverProfile | null; driverProfileLoading: boolean; onClose: () => void }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 15_000);
@@ -717,8 +756,28 @@ function VehicleCard({ vehicle, route, onClose }: { vehicle: CommuterVehicle; ro
     : elapsedMinutes >= 60
       ? `${Math.floor(elapsedMinutes / 60)}h ${elapsedMinutes % 60}m`
       : elapsedMinutes === 0 ? '<1 min' : `${elapsedMinutes} min`;
+  const formattedLicenseExpiry = driverProfile ? formatPhilippineDate(driverProfile.license_expiry) : '';
   return <View style={styles.vehicleCard}>
     <View style={styles.vehicleCardHeader}><Text style={styles.vehiclePlate}>▣  {vehicle.plate_number.toUpperCase()}</Text><Text style={styles.vehicleBodyNumber}>▰  {vehicle.body_number}</Text><Pressable onPress={onClose} style={styles.vehicleClose}><Text style={styles.vehicleCloseText}>×</Text></Pressable></View>
+    {driverProfileLoading && <View style={styles.driverSection}>
+      <Text style={styles.driverSectionTitle}>Driver</Text>
+      <View style={styles.driverLoading}><ActivityIndicator size="small" color="#24788B" /><Text style={styles.driverSecondaryText}>Loading driver profile…</Text></View>
+    </View>}
+    {!driverProfileLoading && driverProfile && <View style={styles.driverSection}>
+      <Text style={styles.driverSectionTitle}>Driver</Text>
+      <View style={styles.driverProfileRow}>
+        {driverProfile.photo_url
+          ? <Image source={{ uri: driverProfile.photo_url }} style={styles.driverAvatar} accessibilityLabel={`${driverProfile.driver_name} profile photo`} />
+          : <View style={styles.driverAvatarPlaceholder}><Ionicons name="person-outline" size={19} color="#24788B" /></View>}
+        <View style={styles.driverProfileCopy}>
+          <Text style={styles.driverName}>{driverProfile.driver_name}</Text>
+          <Text style={styles.driverSecondaryText}>{driverProfile.license_number_masked}</Text>
+          {driverProfile.license_status === 'valid'
+            ? <Text style={styles.driverLicenseValid}>License valid until {formattedLicenseExpiry}</Text>
+            : <Text style={styles.driverLicenseExpired}>License expired</Text>}
+        </View>
+      </View>
+    </View>}
     <Text style={styles.headingCaption}>{directionCaption}</Text>
     <Text numberOfLines={1} style={styles.headingValue}>{heading}</Text>
     <View style={styles.vehicleMetrics}>
@@ -729,6 +788,17 @@ function VehicleCard({ vehicle, route, onClose }: { vehicle: CommuterVehicle; ro
       <View style={styles.vehicleMetric}><View style={[styles.colorSwatch, { backgroundColor: vehicle.body_color }]} /><Text style={styles.vehicleMetricLabel}>Body color</Text></View>
     </View>
   </View>;
+}
+
+function formatPhilippineDate(value: string) {
+  const [year, month, day] = value.split('-').map(Number);
+  if (!year || !month || !day) return value;
+  return new Intl.DateTimeFormat('en-PH', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'Asia/Manila',
+    year: 'numeric',
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)));
 }
 
 const styles = StyleSheet.create({
@@ -790,6 +860,17 @@ const styles = StyleSheet.create({
   vehicleMetricLabel: { color: '#424242', fontFamily: 'Poppins_400Regular', fontSize: 8 },
   vehicleMetricDivider: { width: 1, height: 25, backgroundColor: '#BEBBB8' },
   colorSwatch: { width: 17, height: 17, borderRadius: 4, borderWidth: 1, borderColor: '#888888', marginBottom: 2 },
+  driverSection: { marginTop: 7, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#C9D8DB' },
+  driverSectionTitle: { color: '#172E37', fontFamily: 'Poppins_500Medium', fontSize: 10 },
+  driverLoading: { flexDirection: 'row', alignItems: 'center', gap: 7, marginTop: 5 },
+  driverProfileRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 5 },
+  driverAvatar: { width: 36, height: 36, borderRadius: 18 },
+  driverAvatarPlaceholder: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 18, backgroundColor: '#D8E9EC' },
+  driverProfileCopy: { flex: 1 },
+  driverName: { color: '#172E37', fontFamily: 'Poppins_500Medium', fontSize: 11 },
+  driverSecondaryText: { color: '#4A4A4A', fontFamily: 'Poppins_400Regular', fontSize: 9 },
+  driverLicenseValid: { color: '#267144', fontFamily: 'Poppins_500Medium', fontSize: 9 },
+  driverLicenseExpired: { color: '#B42318', fontFamily: 'Poppins_500Medium', fontSize: 9 },
   modalBackdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(9, 33, 45, 0.34)' },
   routeSheet: { maxHeight: '76%', paddingTop: 8, paddingHorizontal: 18, borderTopLeftRadius: 22, borderTopRightRadius: 22, backgroundColor: '#F8FCFE' },
   routeSheetDragArea: { alignSelf: 'center', width: '100%', height: 28, alignItems: 'center', justifyContent: 'center' },
