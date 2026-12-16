@@ -5,6 +5,7 @@ import type { RouteGeometry } from '@/api/routesAPI';
 export default function DriverMap({ fullScreen = false }: {
   fullScreen?: boolean;
   routeGeometry?: RouteGeometry | null;
+  activeTripPath?: { latitude: number; longitude: number }[];
   followDriver?: boolean;
   isReturning?: boolean;
   historyPath?: boolean;

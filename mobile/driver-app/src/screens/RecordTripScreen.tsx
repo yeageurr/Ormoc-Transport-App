@@ -8,7 +8,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { getDriverRoutes, getMyDriverVehicle, type DriverRoute, type DriverVehicleStatus } from '@/api/routesAPI';
 import { endTrip, getTripLogs, pauseTrip, resumeTrip, startTrip, type DriverTrip, type Trip } from '@/api/tripsAPI';
 import { getTripEta } from '@/api/etaAPI';
-import { logTripGpsPing } from '@/api/gpsAPI';
+import { getTripGpsLogs, logTripGpsPing, type TripGpsLog } from '@/api/gpsAPI';
 import DriverMap from '@/components/DriverMap';
 import { useDriverLocation } from '@/hooks/useDriverLocation';
 
@@ -128,6 +128,7 @@ export default function RecordTripScreen() {
   const [isStarting, setIsStarting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [activeTrip, setActiveTrip] = useState<Trip | null>(null);
+  const [activeTripPath, setActiveTripPath] = useState<Pick<TripGpsLog, 'latitude' | 'longitude'>[]>([]);
   const [selectedDirection, setSelectedDirection] = useState<Trip['status']>('outgoing');
   const [tripLogs, setTripLogs] = useState<DriverTrip[]>([]);
   const [finishOpen, setFinishOpen] = useState(false);
@@ -255,6 +256,7 @@ export default function RecordTripScreen() {
           return new Date(trip.time_arrived).getTime() - new Date(trip.time_departed).getTime() >= (24 * 60 - 1) * 60_000;
         }) ?? null;
       activeTripIdRef.current = inProgressTrip?.trip_id ?? null;
+      if (previousActiveTripId !== activeTripIdRef.current) setActiveTripPath([]);
       setActiveTrip(inProgressTrip ?? null);
       setSelectedRouteId((current) => current ?? inProgressTrip?.route_id ?? null);
       if (autoCompletedTrip) {
@@ -283,6 +285,23 @@ export default function RecordTripScreen() {
     if (!activeTrip) return;
     const interval = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(interval);
+  }, [activeTrip?.trip_id]);
+  useEffect(() => {
+    const tripId = activeTrip?.trip_id;
+    if (tripId == null) return;
+    let mounted = true;
+    void getTripGpsLogs(tripId)
+      .then((logs) => {
+        if (!mounted) return;
+        const loadedPoints = logs.map(({ latitude, longitude }) => ({ latitude, longitude }));
+        setActiveTripPath((current) => [...loadedPoints, ...current]);
+      })
+      .catch(() => {
+        // Keep any points captured during this load if history is unavailable.
+      });
+    return () => {
+      mounted = false;
+    };
   }, [activeTrip?.trip_id]);
   useEffect(() => {
     setEtaMinutes(null);
@@ -321,14 +340,23 @@ export default function RecordTripScreen() {
     const savePosition = (position: Location.LocationObject) => {
       if (!mounted || Date.now() - lastSentAt < 4500) return;
       lastSentAt = Date.now();
-      void logTripGpsPing(tripId, {
+      const point = {
         latitude: position.coords.latitude,
         longitude: position.coords.longitude,
         speedKph: position.coords.speed == null ? 0 : Math.max(0, position.coords.speed * 3.6),
         accuracyMeters: position.coords.accuracy,
-      }).catch(() => {
-        // Location tracking continues if the network is temporarily unavailable.
-      });
+      };
+      void logTripGpsPing(tripId, point)
+        .then(() => {
+          if (!mounted || activeTripIdRef.current !== tripId) return;
+          setActiveTripPath((path) => [...path, {
+            latitude: point.latitude,
+            longitude: point.longitude,
+          }]);
+        })
+        .catch(() => {
+          // Location tracking continues if the network is temporarily unavailable.
+        });
     };
 
     const startTripGps = async () => {
@@ -381,6 +409,7 @@ export default function RecordTripScreen() {
       }
       const startedTrip = await startTrip(selectedRouteId, selectedDirection, currentFix);
       activeTripIdRef.current = startedTrip.trip_id;
+      setActiveTripPath([]);
       setActiveTrip(startedTrip);
       setNow(Date.now());
     } catch (error: any) {
@@ -480,6 +509,7 @@ export default function RecordTripScreen() {
       // The driver can still change it with the direction selector.
       setSelectedDirection(finished.status === 'outgoing' ? 'returning' : 'outgoing');
       activeTripIdRef.current = null;
+      setActiveTripPath([]);
       setTripLogs((logs) => [completedTrip, ...logs.filter((trip) => trip.trip_id !== finished.trip_id)]);
       setActiveTrip(null);
       setFinishOpen(false);
@@ -499,6 +529,7 @@ export default function RecordTripScreen() {
       <DriverMap
         fullScreen
         routeGeometry={selectedRoute?.route_geometry}
+        activeTripPath={activeTrip ? activeTripPath : undefined}
         followDriver={Boolean(activeTrip)}
         isReturning={tripDirection === 'returning'}
       />

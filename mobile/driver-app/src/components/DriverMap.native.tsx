@@ -22,6 +22,7 @@ if (mapboxToken) {
 export default function DriverMap({
   fullScreen = false,
   routeGeometry = null,
+  activeTripPath,
   followDriver = false,
   isReturning = false,
   historyPath = false,
@@ -29,6 +30,7 @@ export default function DriverMap({
 }: {
   fullScreen?: boolean;
   routeGeometry?: RouteGeometry | null;
+  activeTripPath?: { latitude: number; longitude: number }[];
   followDriver?: boolean;
   isReturning?: boolean;
   historyPath?: boolean;
@@ -36,6 +38,13 @@ export default function DriverMap({
 }) {
   const location = useDriverLocation();
   const coordinates = routeGeometry?.coordinates ?? [];
+  const activeTripPathGeometry = useMemo<RouteGeometry | null>(() => {
+    if (!activeTripPath || activeTripPath.length < 2) return null;
+    return {
+      type: 'LineString',
+      coordinates: activeTripPath.map(({ latitude, longitude }) => [longitude, latitude]),
+    };
+  }, [activeTripPath]);
   const centerCoordinate: [number, number] = historyPath && coordinates.length
     ? coordinates[0]
     : historyPath && historyLocation
@@ -96,7 +105,15 @@ export default function DriverMap({
           <Mapbox.ShapeSource id="assigned-route" shape={routeGeometry}>
             <Mapbox.LineLayer
               id="assigned-route-line"
-              style={{ lineColor: historyPath ? '#F2D65C' : '#22D3EE', lineWidth: historyPath ? 6 : 8, lineOpacity: 0.95, lineJoin: 'round', lineCap: 'round' }}
+              style={{ lineColor: historyPath ? '#F2D65C' : '#22D3EE', lineWidth: historyPath ? 6 : activeTripPathGeometry ? 4 : 8, lineOpacity: historyPath ? 0.95 : activeTripPathGeometry ? 0.4 : 0.95, lineJoin: 'round', lineCap: 'round' }}
+            />
+          </Mapbox.ShapeSource>
+        )}
+        {activeTripPathGeometry && !historyPath && (
+          <Mapbox.ShapeSource id="active-trip-path" shape={activeTripPathGeometry}>
+            <Mapbox.LineLayer
+              id="active-trip-path-line"
+              style={{ lineColor: '#F97316', lineWidth: 7, lineOpacity: 0.95, lineJoin: 'round', lineCap: 'round' }}
             />
           </Mapbox.ShapeSource>
         )}
