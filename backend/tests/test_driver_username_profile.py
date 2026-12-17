@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
 from app.enums import AccountRole, AccountStatus
 from app.models.account import Account
@@ -32,19 +33,32 @@ class ProfileQuery:
 
 
 class ProfileSession:
-  def __init__(self, user, account_username_conflict=None, user_phone_conflict=None):
+  def __init__(
+    self,
+    user,
+    account_username_conflict=None,
+    user_phone_conflict=None,
+    fail_commit=False,
+  ):
     self.user = user
     self.account_username_conflict = account_username_conflict
     self.user_phone_conflict = user_phone_conflict
     self.user_queries = 0
     self.commit_count = 0
     self.filters = {}
+    self.fail_commit = fail_commit
+    self.rollback_count = 0
 
   def query(self, model):
     return ProfileQuery(self, model)
 
   def commit(self):
     self.commit_count += 1
+    if self.fail_commit:
+      raise IntegrityError("update", {}, ValueError("simulated unique violation"))
+
+  def rollback(self):
+    self.rollback_count += 1
 
   def refresh(self, _row):
     pass
@@ -174,3 +188,16 @@ def test_profile_same_phone_does_not_conflict_with_own_account_or_user(monkeypat
   assert Account not in db.filters
   assert db.user_queries == 1
   assert db.commit_count == 1
+
+
+def test_profile_phone_update_integrity_error_rolls_back_to_existing_409(monkeypatch):
+  user, account = _profile()
+  db = ProfileSession(user, fail_commit=True)
+
+  with pytest.raises(HTTPException) as caught:
+    _update_phone(monkeypatch, user, account, db, "09987654321")
+
+  assert caught.value.status_code == 409
+  assert caught.value.detail == "That phone number is already in use"
+  assert db.commit_count == 1
+  assert db.rollback_count == 1

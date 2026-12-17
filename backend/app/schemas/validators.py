@@ -7,7 +7,11 @@ def validate_contact_number(value: str | None) -> str | None:
   return value
 
 
-def validate_driver_username(value: str, phone_number: str) -> str:
+def strip_required_text(value: object) -> object:
+  return value.strip() if isinstance(value, str) else value
+
+
+def normalize_driver_username(value: str) -> str:
   if not isinstance(value, str):
     raise ValueError("Username must be a string")
 
@@ -19,7 +23,11 @@ def validate_driver_username(value: str, phone_number: str) -> str:
       "Username must be 3 to 30 characters and contain only letters, digits, underscores, or periods"
     )
 
-  username = username.lower()
+  return username.lower()
+
+
+def validate_driver_username(value: str, phone_number: str) -> str:
+  username = normalize_driver_username(value)
   if username.isdigit() and username != phone_number:
     raise ValueError("A numeric username must match your phone number")
   return username

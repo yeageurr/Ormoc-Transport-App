@@ -8,6 +8,7 @@ from app.enums import AccountRole
 from app.schemas.validators import (
   validate_contact_number,
   validate_driver_username,
+  strip_required_text,
   validate_password_strength as _validate_password_strength,
 )
 
@@ -31,9 +32,7 @@ class DriverRegistrationRequest(BaseModel):
   @field_validator("first_name", "last_name", "license_num", mode="before")
   @classmethod
   def normalize_required_text(cls, value: object) -> object:
-    if isinstance(value, str):
-      return value.strip()
-    return value
+    return strip_required_text(value)
 
   @field_validator("contact_number")
   @classmethod

@@ -526,6 +526,7 @@ OPEN_ROUTE_ALLOWLIST = {
   ("POST", "/auth/change-password"),
   ("GET", "/users/me/application"),
   ("POST", "/users/me/application/followup"),
+  ("POST", "/users/me/application/resubmit"),
 }
 
 ADMIN_ONLY_ROUTE_ALLOWLIST = {

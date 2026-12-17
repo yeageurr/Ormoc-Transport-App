@@ -5,6 +5,7 @@ import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -13,6 +14,8 @@ from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.user import (
   DriverApplicationFollowupResponse,
+  DriverApplicationResubmitRequest,
+  DriverApplicationResubmitResponse,
   DriverApplicationStatusResponse,
   EmailOtpVerify,
   UserResponse,
@@ -30,6 +33,7 @@ from app.services.driver_application_followup import (
   get_driver_application_status,
   send_driver_application_followup,
 )
+from app.services.driver_application_resubmit import resubmit_driver_application
 
 router = APIRouter()
 
@@ -172,7 +176,14 @@ def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depen
       EmailVerification.account_id == current_account.account_id
     ).delete(synchronize_session=False)
 
-  db.commit()
+  try:
+    db.commit()
+  except IntegrityError as exc:
+    db.rollback()
+    raise HTTPException(
+      status_code=status.HTTP_409_CONFLICT,
+      detail="That phone number is already in use",
+    ) from exc
   db.refresh(user)
 
   from app.enums import AuditAction
@@ -291,6 +302,18 @@ def follow_up_on_application(
   current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
 ) -> DriverApplicationFollowupResponse:
   return send_driver_application_followup(db, current_driver.account_id)
+
+
+@router.post(
+  "/me/application/resubmit",
+  response_model=DriverApplicationResubmitResponse,
+)
+def resubmit_my_application(
+  payload: DriverApplicationResubmitRequest,
+  db: Session = Depends(get_db),
+  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+) -> DriverApplicationResubmitResponse:
+  return resubmit_driver_application(db, current_driver, payload)
 
 
 # Endpoint for an admin checking a driver profile

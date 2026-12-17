@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
@@ -16,6 +17,15 @@ from app.services.account_service import generate_account_code, generate_driver_
 
 
 PH_TIMEZONE = ZoneInfo("Asia/Manila")
+
+
+class DriverDuplicateCandidate(Protocol):
+  contact_number: str
+  username: str | None
+  license_num: str
+  email: object | None
+
+
 _DUPLICATE_MESSAGES = {
   "contact_number": "contact_number is already registered.",
   "username": "username is already registered.",
@@ -37,24 +47,46 @@ def _raise_duplicate(field: str) -> None:
   )
 
 
-def _duplicate_field(db: Session, payload: DriverRegistrationRequest) -> str | None:
+def _duplicate_field(
+  db: Session,
+  payload: DriverDuplicateCandidate,
+  exclude_user_id: int | None = None,
+  exclude_account_id: int | None = None,
+) -> str | None:
+  account_phone_filters = [Account.username == payload.contact_number]
+  if exclude_account_id is not None:
+    account_phone_filters.append(Account.account_id != exclude_account_id)
+  user_phone_filters = [User.contact_number == payload.contact_number]
+  if exclude_user_id is not None:
+    user_phone_filters.append(User.user_id != exclude_user_id)
   if (
-    db.query(Account).filter(Account.username == payload.contact_number).first()
-    or db.query(User).filter(User.contact_number == payload.contact_number).first()
+    db.query(Account).filter(*account_phone_filters).first()
+    or db.query(User).filter(*user_phone_filters).first()
   ):
     return "contact_number"
   username = payload.username or payload.contact_number
-  if username.lower() != payload.contact_number.lower() and db.query(Account).filter(
-    func.lower(Account.username) == username.lower()
-  ).first():
-    return "username"
-  if db.query(User).filter(User.license_num == payload.license_num).first():
+  if username.lower() != payload.contact_number.lower():
+    username_filters = [func.lower(Account.username) == username.lower()]
+    if exclude_account_id is not None:
+      username_filters.append(Account.account_id != exclude_account_id)
+    if db.query(Account).filter(*username_filters).first():
+      return "username"
+  license_filters = [User.license_num == payload.license_num]
+  if exclude_user_id is not None:
+    license_filters.append(User.user_id != exclude_user_id)
+  if db.query(User).filter(*license_filters).first():
     return "license_num"
   if payload.email is not None:
     normalized_email = str(payload.email).strip().lower()
+    account_email_filters = [func.lower(Account.email) == normalized_email]
+    user_email_filters = [func.lower(User.email) == normalized_email]
+    if exclude_account_id is not None:
+      account_email_filters.append(Account.account_id != exclude_account_id)
+    if exclude_user_id is not None:
+      user_email_filters.append(User.user_id != exclude_user_id)
     if (
-      db.query(Account).filter(func.lower(Account.email) == normalized_email).first()
-      or db.query(User).filter(func.lower(User.email) == normalized_email).first()
+      db.query(Account).filter(*account_email_filters).first()
+      or db.query(User).filter(*user_email_filters).first()
     ):
       return "email"
   return None
