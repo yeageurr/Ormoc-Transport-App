@@ -7,6 +7,24 @@ def validate_contact_number(value: str | None) -> str | None:
   return value
 
 
+def validate_driver_username(value: str, phone_number: str) -> str:
+  if not isinstance(value, str):
+    raise ValueError("Username must be a string")
+
+  username = value.strip()
+  if not username:
+    raise ValueError("Username must not be blank")
+  if not re.fullmatch(r"[A-Za-z0-9_.]{3,30}", username):
+    raise ValueError(
+      "Username must be 3 to 30 characters and contain only letters, digits, underscores, or periods"
+    )
+
+  username = username.lower()
+  if username.isdigit() and username != phone_number:
+    raise ValueError("A numeric username must match your phone number")
+  return username
+
+
 def validate_password_strength(value: str) -> str:
   password_pattern = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")
   if not password_pattern.fullmatch(value):

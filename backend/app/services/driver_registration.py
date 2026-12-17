@@ -18,6 +18,7 @@ from app.services.account_service import generate_account_code, generate_driver_
 PH_TIMEZONE = ZoneInfo("Asia/Manila")
 _DUPLICATE_MESSAGES = {
   "contact_number": "contact_number is already registered.",
+  "username": "username is already registered.",
   "license_num": "license_num is already registered.",
   "email": "email is already registered.",
 }
@@ -42,6 +43,11 @@ def _duplicate_field(db: Session, payload: DriverRegistrationRequest) -> str | N
     or db.query(User).filter(User.contact_number == payload.contact_number).first()
   ):
     return "contact_number"
+  username = payload.username or payload.contact_number
+  if username.lower() != payload.contact_number.lower() and db.query(Account).filter(
+    func.lower(Account.username) == username.lower()
+  ).first():
+    return "username"
   if db.query(User).filter(User.license_num == payload.license_num).first():
     return "license_num"
   if payload.email is not None:
@@ -66,9 +72,10 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
     _raise_duplicate(duplicate_field)
 
   email = str(payload.email).strip().lower() if payload.email is not None else None
+  username = payload.username or payload.contact_number
   account = Account(
     account_code=generate_account_code(db),
-    username=payload.contact_number,
+    username=username,
     email=email,
     password_hash=hash_password(payload.password),
     role=AccountRole.DRIVER,

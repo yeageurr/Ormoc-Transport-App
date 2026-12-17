@@ -5,7 +5,11 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.enums import AccountRole
-from app.schemas.validators import validate_contact_number, validate_password_strength as _validate_password_strength
+from app.schemas.validators import (
+  validate_contact_number,
+  validate_driver_username,
+  validate_password_strength as _validate_password_strength,
+)
 
 
 class LoginRequest(BaseModel):
@@ -18,6 +22,7 @@ class DriverRegistrationRequest(BaseModel):
   first_name: str = Field(min_length=1, max_length=50)
   last_name: str = Field(min_length=1, max_length=50)
   contact_number: str
+  username: str | None = None
   email: EmailStr | None = None
   license_num: str = Field(min_length=1, max_length=13)
   license_expiry: datetime
@@ -34,6 +39,14 @@ class DriverRegistrationRequest(BaseModel):
   @classmethod
   def validate_contact_number(cls, value: str) -> str:
     return validate_contact_number(value) or value
+
+  @model_validator(mode="after")
+  def normalize_username(self):
+    if self.username is None:
+      self.username = self.contact_number
+    else:
+      self.username = validate_driver_username(self.username, self.contact_number)
+    return self
 
   @field_validator("email", mode="before")
   @classmethod

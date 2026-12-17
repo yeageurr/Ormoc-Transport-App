@@ -78,7 +78,11 @@ class FakeQuery:
       field = getattr(left, "key", None)
       if field is None and hasattr(left, "clauses"):
         field = next(iter(left.clauses)).key
-      conflict = self.db.conflicts.get((self.model, field))
+      value = getattr(condition.right, "value", None)
+      conflict = self.db.conflicts.get(
+        (self.model, field, value),
+        self.db.conflicts.get((self.model, field)),
+      )
       if conflict is not None:
         return conflict
     return None
@@ -141,7 +145,7 @@ def test_registration_creates_pending_active_driver_with_hashed_password_and_aud
     "driver_id": "12345-2026",
     "application_status": "pending",
   }
-  assert account.username == payload.contact_number
+  assert account.username == payload.username
   assert account.role == AccountRole.DRIVER
   assert account.status == AccountStatus.ACTIVE
   assert account.must_change_password is False
@@ -282,6 +286,127 @@ def test_integrity_error_reruns_duplicate_checks_and_returns_same_field_error(mo
   assert db.commit_count == 0
 
 
+@pytest.mark.parametrize(
+  ("model", "field", "conflict_value", "expected_detail"),
+  [
+    (Account, "username", "09123456789", "contact_number is already registered."),
+    (User, "license_num", "ABC1234567890", "license_num is already registered."),
+    (Account, "email", "example@email.com", "email is already registered."),
+  ],
+)
+def test_integrity_error_fallback_preserves_phone_license_and_email_conflicts(
+  monkeypatch, model, field, conflict_value, expected_detail
+):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession(
+    conflicts_after_rollback={(model, field, conflict_value): object()},
+    fail_on_flush=1,
+  )
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload())
+
+  assert caught.value.status_code == 409
+  assert caught.value.detail == expected_detail
+  assert db.rollback_count == 1
+  assert db.commit_count == 0
+
+
+def test_registration_custom_username_is_normalized_and_keeps_response_shape(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession()
+
+  response = register_driver_account(
+    payload=_payload(username="  SaMpLe.Driver_1  "),
+    db=db,
+  )
+
+  account = next(row for row in db.added if isinstance(row, Account))
+  assert account.username == "sample.driver_1"
+  assert response.model_dump() == {
+    "driver_id": "12345-2026",
+    "application_status": "pending",
+  }
+
+
+@pytest.mark.parametrize("username", [None, "omitted"])
+def test_registration_username_defaults_to_phone(username):
+  values = _payload_values()
+  if username != "omitted":
+    values["username"] = username
+  payload = DriverRegistrationRequest(**values)
+
+  assert payload.username == payload.contact_number
+
+
+@pytest.mark.parametrize("username", ["abc", "a" * 30])
+def test_registration_username_accepts_length_boundaries(username):
+  assert _payload(username=username).username == username.lower()
+
+
+@pytest.mark.parametrize("username", ["ab", "a" * 31, "bad name", "bad-name"])
+def test_registration_username_rejects_invalid_length_or_characters(username):
+  with pytest.raises(ValidationError):
+    _payload(username=username)
+
+
+def test_registration_username_rejects_blank_and_whitespace_only():
+  for username in ("", "   \t"):
+    with pytest.raises(ValidationError, match="Username must not be blank"):
+      _payload(username=username)
+
+
+def test_registration_username_rejects_numeric_squatting_but_accepts_own_phone():
+  with pytest.raises(ValidationError, match="must match your phone number"):
+    _payload(username="09987654321")
+
+  assert _payload(username="09123456789").username == "09123456789"
+
+
+def test_phone_duplicate_checks_account_username_even_with_custom_username():
+  phone = "09123456789"
+  db = FakeSession(conflicts={(Account, "username", phone): object()})
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(
+      db,
+      _payload(contact_number=phone, username="sample.custom"),
+    )
+
+  assert caught.value.status_code == 409
+  assert caught.value.detail == "contact_number is already registered."
+  account_username_checks = [
+    condition for model, condition in db.conditions
+    if model is Account and getattr(condition.left, "key", None) == "username"
+  ]
+  assert len(account_username_checks) == 1
+
+
+def test_username_duplicate_precheck_is_case_insensitive_and_field_specific():
+  db = FakeSession(conflicts={(Account, "username", "custom.name"): object()})
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload(username="Custom.Name"))
+
+  assert caught.value.status_code == 409
+  assert caught.value.detail == "username is already registered."
+
+
+def test_integrity_error_for_case_insensitive_username_index_maps_to_username_conflict(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession(
+    conflicts_after_rollback={(Account, "username", "custom.name"): object()},
+    fail_on_flush=1,
+  )
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload(username="Custom.Name"))
+
+  assert caught.value.status_code == 409
+  assert caught.value.detail == "username is already registered."
+  assert db.rollback_count == 1
+
+
 def test_unmatched_integrity_error_returns_generic_conflict(monkeypatch):
   _patch_id_generators(monkeypatch)
   db = FakeSession(fail_on_flush=1)
@@ -290,7 +415,7 @@ def test_unmatched_integrity_error_returns_generic_conflict(monkeypatch):
     driver_registration.register_driver(db, _payload())
 
   assert caught.value.status_code == 409
-  assert "conflicting record" in caught.value.detail
+  assert caught.value.detail == "Registration could not be completed because of a conflicting record."
   assert db.rollback_count == 1
 
 
@@ -337,6 +462,7 @@ def test_registration_route_is_public_and_has_the_limited_response_schema():
     "first_name",
     "last_name",
     "contact_number",
+    "username",
     "email",
     "license_num",
     "license_expiry",

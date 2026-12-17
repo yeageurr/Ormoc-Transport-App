@@ -155,7 +155,7 @@ def login(credentials: LoginRequest, response: Response, db: Session = Depends(g
     .outerjoin(User, User.account_id == Account.account_id)
     .filter(
       or_(
-        Account.username == identity,
+        func.lower(Account.username) == identity.lower(),
         func.lower(Account.email) == identity.lower(),
         func.lower(User.email) == identity.lower(),
       )

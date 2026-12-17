@@ -4,6 +4,7 @@ import hmac
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -68,6 +69,7 @@ def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depen
   new_contact_number = update_data.pop("contact_number", None)
   current_password = update_data.pop("current_password", None)
   phone_changed = new_contact_number is not None and new_contact_number != user.contact_number
+  username_follows_phone = current_account.username == user.contact_number
   first_name_changed = "first_name" in update_data and update_data["first_name"] != user.first_name
   last_name_changed = "last_name" in update_data and update_data["last_name"] != user.last_name
   previous_emails = (current_account.email, user.email)
@@ -92,7 +94,7 @@ def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depen
       existing_account = (
         db.query(Account)
         .filter(
-          Account.username == new_contact_number,
+          func.lower(Account.username) == new_contact_number.lower(),
           Account.account_id != current_account.account_id,
         )
         .first()
@@ -127,7 +129,8 @@ def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depen
 
   if phone_changed:
     user.contact_number = new_contact_number
-    current_account.username = new_contact_number
+    if username_follows_phone:
+      current_account.username = new_contact_number
 
   for field, value in update_data.items():
     setattr(user, field, value)

@@ -216,29 +216,48 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
 
 
 class LoginQuery:
-  def __init__(self, account):
-    self.account = account
+  def __init__(self, accounts):
+    self.accounts = accounts if isinstance(accounts, list) else [accounts]
+    self.condition = None
 
   def outerjoin(self, *_args):
     return self
 
-  def filter(self, *_args):
+  def filter(self, condition):
+    self.condition = condition
     return self
 
   def distinct(self):
     return self
 
   def all(self):
-    return [self.account]
+    terms = self.condition.clauses if hasattr(self.condition, "clauses") else (self.condition,)
+    matches = []
+    for account in self.accounts:
+      for term in terms:
+        left = term.left
+        is_lower = getattr(left, "name", None) == "lower"
+        column = next(iter(left.clauses)) if is_lower else left
+        if column.table.name == "accounts":
+          value = getattr(account, column.key, None)
+        else:
+          value = getattr(getattr(account, "user", None), column.key, None)
+        expected = getattr(term.right, "value", None)
+        if is_lower and value is not None:
+          value = value.lower()
+        if value == expected:
+          matches.append(account)
+          break
+    return matches
 
 
 class LoginSession:
-  def __init__(self, account):
-    self.account = account
+  def __init__(self, accounts):
+    self.accounts = accounts
 
   def query(self, model):
     assert model is Account
-    return LoginQuery(self.account)
+    return LoginQuery(self.accounts)
 
   def commit(self):
     pass
@@ -284,6 +303,117 @@ def test_login_adds_application_status_only_to_driver_user_object(
     assert response["user"]["application_status"] == "pending"
   else:
     assert "application_status" not in response["user"]
+
+
+def _login_test_account(username="Mixed.User", email=None, user_email=None):
+  now = datetime(2026, 12, 17, tzinfo=timezone.utc)
+  profile = SimpleNamespace(
+    first_name="Test",
+    last_name="Driver",
+    application_status="approved",
+    email=user_email,
+  )
+  return SimpleNamespace(
+    account_id=31,
+    role=AccountRole.DRIVER,
+    status=AccountStatus.ACTIVE,
+    username=username,
+    email=email,
+    display_name=None,
+    user=profile,
+    must_change_password=False,
+    password_hash="hash",
+    last_login=now,
+  )
+
+
+def test_login_matches_case_insensitive_username_and_keeps_response_shape(monkeypatch):
+  account = _login_test_account()
+  monkeypatch.setattr(auth, "verify_password", lambda *_args: True)
+  monkeypatch.setattr(auth, "create_access_token", lambda **_kwargs: "token")
+
+  response = auth.login(
+    LoginRequest(username="MIXED.USER", password="secret", portal="driver"),
+    FakeResponse(),
+    LoginSession(account),
+  )
+
+  assert response["user"]["username"] == "Mixed.User"
+  assert set(response) == {"access_token", "token_type", "user", "must_change_password"}
+
+
+@pytest.mark.parametrize("submitted_username", ["Old.User", "old.user"])
+def test_login_accepts_legacy_mixed_case_username_without_registration_validation(
+  monkeypatch, submitted_username
+):
+  account = _login_test_account(username="Old.User")
+  monkeypatch.setattr(auth, "verify_password", lambda *_args: True)
+  monkeypatch.setattr(auth, "create_access_token", lambda **_kwargs: "token")
+
+  response = auth.login(
+    LoginRequest(username=submitted_username, password="secret", portal="driver"),
+    FakeResponse(),
+    LoginSession(account),
+  )
+
+  assert response["user"]["username"] == "Old.User"
+
+
+def test_login_with_legacy_username_matching_another_accounts_email_returns_multiple_match_401(
+  monkeypatch,
+):
+  legacy_username_account = _login_test_account(username="Old@User")
+  email_account = _login_test_account(username="another-account", email="Old@User")
+  monkeypatch.setattr(auth, "verify_password", lambda *_args: True)
+  monkeypatch.setattr(auth, "create_access_token", lambda **_kwargs: "token")
+
+  with pytest.raises(FastAPIHTTPException) as caught:
+    auth.login(
+      LoginRequest(username="old@user", password="secret", portal="driver"),
+      FakeResponse(),
+      LoginSession([legacy_username_account, email_account]),
+    )
+
+  assert caught.value.status_code == 401
+  assert caught.value.detail == "Account doesn't exist"
+
+
+def test_login_still_matches_email_case_insensitively(monkeypatch):
+  account = _login_test_account(user_email="Driver@Example.com")
+  monkeypatch.setattr(auth, "verify_password", lambda *_args: True)
+  monkeypatch.setattr(auth, "create_access_token", lambda **_kwargs: "token")
+
+  response = auth.login(
+    LoginRequest(username="DRIVER@example.COM", password="secret", portal="driver"),
+    FakeResponse(),
+    LoginSession(account),
+  )
+
+  assert response["user"]["username"] == "Mixed.User"
+
+
+@pytest.mark.parametrize(
+  ("username", "password", "expected_detail"),
+  [
+    ("missing-user", "secret", "Account doesn't exist"),
+    ("Mixed.User", "wrong", "Incorrect password"),
+  ],
+)
+def test_login_error_messages_and_status_codes_are_unchanged(
+  monkeypatch, username, password, expected_detail
+):
+  account = _login_test_account()
+  monkeypatch.setattr(auth, "verify_password", lambda *_args: password != "wrong")
+
+  with pytest.raises(FastAPIHTTPException) as caught:
+    auth.login(
+      LoginRequest(username=username, password=password, portal="driver"),
+      FakeResponse(),
+      LoginSession(account),
+    )
+
+  assert caught.value.status_code == 401
+  assert caught.value.detail == expected_detail
 
 
 class FakeWebSocket:
