@@ -43,6 +43,8 @@ class User(Base):
   rejection_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
   profile_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
   license_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
+  submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+  last_followup_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
   # Relationships
   account: Mapped["Account"] = relationship(back_populates="user", foreign_keys=[account_id])

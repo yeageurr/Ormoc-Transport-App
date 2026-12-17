@@ -89,6 +89,7 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
       license_num=payload.license_num,
       license_expiry=payload.license_expiry,
       application_status="pending",
+      submitted_at=datetime.now(timezone.utc),
     )
     db.add(driver)
     db.flush()

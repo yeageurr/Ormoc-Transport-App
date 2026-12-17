@@ -1,5 +1,6 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -10,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 from sqlalchemy.exc import IntegrityError
 from pydantic import ValidationError
+from alembic.script import ScriptDirectory
 
 from app.core.driver_registration_rate_limit import (
   REGISTRATION_RATE_LIMIT_ATTEMPTS,
@@ -127,8 +129,10 @@ def test_registration_creates_pending_active_driver_with_hashed_password_and_aud
   _patch_id_generators(monkeypatch)
   db = FakeSession()
   payload = _payload()
+  started_at = datetime.now(timezone.utc)
 
   response = register_driver_account(payload=payload, db=db)
+  finished_at = datetime.now(timezone.utc)
 
   account = next(row for row in db.added if isinstance(row, Account))
   driver = next(row for row in db.added if isinstance(row, User))
@@ -144,12 +148,23 @@ def test_registration_creates_pending_active_driver_with_hashed_password_and_aud
   assert account.email == "example@email.com"
   assert verify_password(payload.password, account.password_hash)
   assert driver.application_status == "pending"
+  assert driver.submitted_at.tzinfo is not None
+  assert driver.submitted_at.utcoffset() == timedelta(0)
+  assert started_at <= driver.submitted_at <= finished_at
+  assert driver.last_followup_at is None
   assert driver.email == "example@email.com"
   assert driver.license_expiry == payload.license_expiry
   assert driver.vehicle is None
   assert audit.actor_id is None
   assert audit.actor_type == "public"
   assert db.commit_count == 1
+
+
+def test_alembic_scripts_have_one_head_without_loading_environment_or_database():
+  backend_dir = Path(__file__).resolve().parents[1]
+  scripts = ScriptDirectory(str(backend_dir / "alembic"))
+
+  assert len(scripts.get_heads()) == 1
 
 
 @pytest.mark.parametrize(
