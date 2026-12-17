@@ -27,9 +27,13 @@ def register_exception_handlers(app: FastAPI) -> None:
 
   @app.exception_handler(StarletteHTTPException)
   async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    response_options = {}
+    if exc.headers is not None:
+      response_options["headers"] = exc.headers
     return JSONResponse(
       status_code=exc.status_code,
       content={"error": {"code": exc.status_code, "message": exc.detail, "details": None}},
+      **response_options,
     )
 
   @app.exception_handler(RequestValidationError)

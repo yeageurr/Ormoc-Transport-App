@@ -1,3 +1,4 @@
+import asyncio
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -6,10 +7,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+import httpx
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.dml import Update
 
+from app.database import get_db
+from app.enums import AccountRole
 from app.models.user import User
+from app.routers import users as users_router
 from app.routers.users import get_my_application_status
 from app.services import driver_application_followup as followup
 from app.services import email_service
@@ -60,7 +65,21 @@ class FakeQuery:
 
   def first(self):
     with self.state.lock:
-      return self.state.user.snapshot()
+      return FakeUserSnapshot(self.state)
+
+
+class FakeUserSnapshot:
+  def __init__(self, state):
+    object.__setattr__(self, "_state", state)
+    object.__setattr__(self, "_values", state.user.snapshot().__dict__)
+
+  def __getattr__(self, name):
+    if self._state.expire_after_commit and self._state.commits:
+      raise AssertionError(f"ORM attribute {name} accessed after commit")
+    try:
+      return self._values[name]
+    except KeyError as exc:
+      raise AttributeError(name) from exc
 
 
 class FakeDatabase:
@@ -74,6 +93,8 @@ class FakeDatabase:
     self.rollbacks = 0
     self.statements = []
     self.force_newer_claim_before_release = False
+    self.expire_after_commit = False
+    self.release_error = None
 
   def query(self, model):
     assert model is User
@@ -108,6 +129,8 @@ class FakeDatabase:
     params = compiled.params
     expected_claim = params["last_followup_at_1"]
     previous_value = params["last_followup_at"]
+    if self.release_error is not None:
+      raise self.release_error
     with self.lock:
       if self.force_newer_claim_before_release:
         self.user.last_followup_at = self.now + timedelta(minutes=1)
@@ -177,6 +200,54 @@ def test_cooldown_refusal_retry_after_rounds_up_and_exact_boundary_is_allowed(mo
   response = _call(at_boundary, monkeypatch, sender=lambda *_args: None)
   assert response.followup_cooldown_until == now + timedelta(minutes=3)
   assert at_boundary.claims == 1
+
+
+def test_real_app_handler_preserves_followup_retry_after_with_fake_dependencies():
+  from app.main import app
+
+  route = next(
+    route
+    for route in users_router.router.routes
+    if getattr(route, "path", None) == "/me/application/followup"
+  )
+  role_dependency = next(
+    dependency.call
+    for dependency in route.dependant.dependencies
+    if getattr(dependency.call, "_required_roles", ()) == (AccountRole.DRIVER,)
+  )
+
+  async def fake_cooldown_dependency():
+    raise HTTPException(
+      status_code=429,
+      detail="Please wait until 2026-12-17T08:01:00+00:00 before following up again.",
+      headers={"Retry-After": "60"},
+    )
+
+  async def fake_database_dependency():
+    yield object()
+
+  app.dependency_overrides[role_dependency] = fake_cooldown_dependency
+  app.dependency_overrides[get_db] = fake_database_dependency
+  try:
+    async def request_real_app():
+      transport = httpx.ASGITransport(app=app)
+      async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post("/users/me/application/followup")
+
+    response = asyncio.run(request_real_app())
+  finally:
+    app.dependency_overrides.pop(role_dependency, None)
+    app.dependency_overrides.pop(get_db, None)
+
+  assert response.status_code == 429
+  assert response.headers["Retry-After"] == "60"
+  assert response.json() == {
+    "error": {
+      "code": 429,
+      "message": "Please wait until 2026-12-17T08:01:00+00:00 before following up again.",
+      "details": None,
+    }
+  }
 
 
 @pytest.mark.parametrize("application_status", ["approved", "rejected"])
@@ -299,7 +370,7 @@ def test_ineligible_or_cooling_down_request_precedes_missing_setting(user, monke
   assert db.claims == 0
 
 
-def test_email_failure_returns_503_and_restores_previous_timestamp(monkeypatch):
+def test_email_failure_returns_503_and_restores_previous_timestamp(monkeypatch, caplog):
   now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
   previous = now - timedelta(minutes=10)
   user = _eligible_user(now, last_followup_at=previous)
@@ -314,6 +385,38 @@ def test_email_failure_returns_503_and_restores_previous_timestamp(monkeypatch):
   assert db.claims == 1
   assert db.releases == 1
   assert db.user.last_followup_at == previous
+  assert "EmailDeliveryError" in caplog.text
+  assert "fake failure" not in caplog.text
+
+
+def test_release_failure_log_contains_exception_type_but_not_message(monkeypatch, caplog):
+  now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
+  db = FakeDatabase(_eligible_user(now), now)
+  db.release_error = RuntimeError("sensitive release details")
+  def fail_send(*_args):
+    raise email_service.EmailDeliveryError("sensitive send details")
+
+  with pytest.raises(HTTPException) as caught:
+    _call(db, monkeypatch, sender=fail_send)
+
+  assert caught.value.status_code == 503
+  assert "EmailDeliveryError" in caplog.text
+  assert "RuntimeError" in caplog.text
+  assert "sensitive send details" not in caplog.text
+  assert "sensitive release details" not in caplog.text
+
+
+def test_followup_does_not_touch_orm_attributes_after_claim_commit(monkeypatch):
+  now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
+  db = FakeDatabase(_eligible_user(now), now)
+  db.expire_after_commit = True
+  sent = []
+
+  response = _call(db, monkeypatch, sender=lambda *args: sent.append(args))
+
+  assert db.commits == 1
+  assert response.followup_cooldown_until == now + timedelta(minutes=3)
+  assert len(sent) == 1
 
 
 def test_failed_release_does_not_overwrite_a_newer_claim(monkeypatch):

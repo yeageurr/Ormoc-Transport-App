@@ -180,29 +180,37 @@ def send_driver_application_followup(
       detail="The follow-up could not be claimed. Please try again.",
     )
 
+  claimed_user_id = driver.user_id
+  driver_public_id = driver.driver_id
+  submission_time = _as_utc(driver.submitted_at).isoformat()
   db.commit()
 
-  submission_time = _as_utc(driver.submitted_at).isoformat()
-  subject = f"Driver application follow-up: {driver.driver_id} (submitted {submission_time})"
+  subject = f"Driver application follow-up: {driver_public_id} (submitted {submission_time})"
   notice = (
     "A driver application follow-up was requested.\n"
-    f"Driver ID: {driver.driver_id}\n"
+    f"Driver ID: {driver_public_id}\n"
     f"Submitted at: {submission_time}"
   )
   try:
     send_account_activity_email(recipient, subject, notice)
-  except Exception:
-    logger.error("Applicant follow-up email delivery failed")
+  except Exception as send_error:
+    logger.error(
+      "Applicant follow-up email delivery failed (%s)",
+      type(send_error).__name__,
+    )
     try:
       _release_cooldown_claim(
         db,
-        driver.user_id,
+        claimed_user_id,
         claimed_at,
         previous_last_followup_at,
       )
-    except Exception:
+    except Exception as release_error:
       db.rollback()
-      logger.error("Applicant follow-up cooldown claim could not be released")
+      logger.error(
+        "Applicant follow-up cooldown claim could not be released (%s)",
+        type(release_error).__name__,
+      )
     raise HTTPException(
       status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
       detail="Could not send the follow-up email. Please try again.",
