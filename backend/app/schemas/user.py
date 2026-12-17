@@ -91,6 +91,14 @@ class DriverApplicationStatusResponse(BaseModel):
   application_status: Literal["pending", "approved", "rejected"]
   submitted_at: datetime | None
   rejection_reason: str | None
+  followup_available_at: datetime | None
+  followup_cooldown_until: datetime | None
+  can_follow_up: bool
+  server_time: datetime
+
+
+class DriverApplicationFollowupResponse(BaseModel):
+  followup_cooldown_until: datetime
 
 
 class EmailOtpVerify(BaseModel):

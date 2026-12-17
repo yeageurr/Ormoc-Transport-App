@@ -11,6 +11,7 @@ from app.models.account import Account
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.user import (
+  DriverApplicationFollowupResponse,
   DriverApplicationStatusResponse,
   EmailOtpVerify,
   UserResponse,
@@ -24,6 +25,10 @@ from app.services.audit_service import log_action
 from app.models.email_verification import EmailVerification
 from app.services.email_service import EmailDeliveryError, send_email_verification_code
 from app.services.account_activity_email import notify_driver_profile_updated
+from app.services.driver_application_followup import (
+  get_driver_application_status,
+  send_driver_application_followup,
+)
 
 router = APIRouter()
 
@@ -271,17 +276,18 @@ def get_my_application_status(
   db: Session = Depends(get_db),
   current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
 ) -> DriverApplicationStatusResponse:
-  user = db.query(User).filter(User.account_id == current_driver.account_id).first()
-  if user is None:
-    raise HTTPException(
-      status_code=status.HTTP_404_NOT_FOUND,
-      detail="No driver application linked to this account",
-    )
-  return DriverApplicationStatusResponse(
-    application_status=user.application_status,
-    submitted_at=user.submitted_at,
-    rejection_reason=user.rejection_reason if user.application_status == "rejected" else None,
-  )
+  return get_driver_application_status(db, current_driver.account_id)
+
+
+@router.post(
+  "/me/application/followup",
+  response_model=DriverApplicationFollowupResponse,
+)
+def follow_up_on_application(
+  db: Session = Depends(get_db),
+  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+) -> DriverApplicationFollowupResponse:
+  return send_driver_application_followup(db, current_driver.account_id)
 
 
 # Endpoint for an admin checking a driver profile

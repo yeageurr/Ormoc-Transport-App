@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -165,12 +166,16 @@ class StatusQuery:
 
 
 class StatusSession:
-  def __init__(self, user):
+  def __init__(self, user, now=None):
     self.user = user
+    self.now = now or datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
 
   def query(self, model):
     assert model is User
     return StatusQuery(self.user)
+
+  def execute(self, _statement):
+    return SimpleNamespace(scalar_one=lambda: self.now)
 
 
 @pytest.mark.parametrize(
@@ -188,17 +193,26 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
     application_status=application_status,
     submitted_at=None,
     rejection_reason=stored_reason,
+    last_followup_at=None,
   )
+  now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
   response = users.get_my_application_status(
-    db=StatusSession(user),
+    db=StatusSession(user, now),
     current_driver=SimpleNamespace(account_id=15),
   )
 
-  assert response.model_dump() == {
+  response_data = response.model_dump()
+  assert {key: response_data[key] for key in (
+    "application_status", "submitted_at", "rejection_reason"
+  )} == {
     "application_status": application_status,
     "submitted_at": None,
     "rejection_reason": expected_reason,
   }
+  assert response_data["followup_available_at"] is None
+  assert response_data["followup_cooldown_until"] is None
+  assert response_data["can_follow_up"] is False
+  assert response_data["server_time"] == now
 
 
 class LoginQuery:
@@ -381,6 +395,7 @@ OPEN_ROUTE_ALLOWLIST = {
   ("POST", "/auth/change-password/complete"),
   ("POST", "/auth/change-password"),
   ("GET", "/users/me/application"),
+  ("POST", "/users/me/application/followup"),
 }
 
 ADMIN_ONLY_ROUTE_ALLOWLIST = {
