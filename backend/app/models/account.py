@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Enum, func
+from sqlalchemy import String, Boolean, DateTime, Enum, func, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
@@ -40,3 +40,10 @@ class Account(Base):
   terminal: Mapped["Terminal"] = relationship(back_populates="admin", uselist=False)
   notifications: Mapped[list["Notification"]] = relationship(back_populates="recipient")
   audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="actor")
+
+
+Index(
+  "uq_accounts_username_lower",
+  func.lower(Account.username),
+  unique=True,
+)
