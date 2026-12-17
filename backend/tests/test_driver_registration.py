@@ -330,7 +330,7 @@ def test_registration_route_is_public_and_has_the_limited_response_schema():
   assert set(DriverRegistrationResponse.model_fields) == {"driver_id", "application_status"}
 
 
-def test_registration_limiter_allows_ten_then_returns_retry_after_for_each_attempt(monkeypatch):
+def test_registration_limiter_allows_configured_attempts_then_returns_retry_after(monkeypatch):
   app = FastAPI()
   middleware = DriverRegistrationRateLimitMiddleware(app)
   current_time = [100.0]

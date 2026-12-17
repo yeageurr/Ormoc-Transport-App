@@ -9,7 +9,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.responses import Response
 
 
-REGISTRATION_RATE_LIMIT_ATTEMPTS = 10
+REGISTRATION_RATE_LIMIT_ATTEMPTS = 6
 REGISTRATION_RATE_LIMIT_WINDOW_SECONDS = 60 * 60
 DRIVER_REGISTRATION_PATH = "/auth/register-driver"
 
