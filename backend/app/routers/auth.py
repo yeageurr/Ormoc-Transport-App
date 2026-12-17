@@ -213,19 +213,23 @@ def login(credentials: LoginRequest, response: Response, db: Session = Depends(g
   )
 
   # 2. Return account payload needed by AuthContext state
+  user_payload = {
+    "account_id": account.account_id,
+    "role": account.role,
+    "username": account.username,
+    "email": account.email,
+    "display_name": account.display_name,
+    "first_name": account.user.first_name if account.user else None,
+    "last_name": account.user.last_name if account.user else None,
+    "must_change_password": account.must_change_password,
+  }
+  if account.role == AccountRole.DRIVER:
+    user_payload["application_status"] = account.user.application_status if account.user else None
+
   return {
     "access_token": token,
     "token_type": "bearer",
-    "user": {
-      "account_id": account.account_id,
-      "role": account.role,
-      "username": account.username,
-      "email": account.email,
-      "display_name": account.display_name,
-      "first_name": account.user.first_name if account.user else None,
-      "last_name": account.user.last_name if account.user else None,
-      "must_change_password": account.must_change_password,
-    },
+    "user": user_payload,
     "must_change_password": account.must_change_password,
   }
 

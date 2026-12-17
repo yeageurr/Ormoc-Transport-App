@@ -8,6 +8,7 @@ from app.core.security import decode_access_token
 from app.models.account import Account
 from app.models.user import User
 from app.enums import AccountRole, AccountStatus
+from app.core.exceptions import DriverApplicationGateError
 
 
 class OAuth2PasswordBearerWithCookie(OAuth2PasswordBearer):
@@ -83,7 +84,51 @@ def require_role(*allowed_roles: AccountRole):
         detail="You do not have permission to perform this action",
       )
     return account
+  role_checker._required_roles = allowed_roles
   return role_checker
+
+
+def _require_approved_driver_profile(db: Session, account: Account) -> None:
+  driver = get_driver_profile(db, account)
+  if driver.application_status == "approved":
+    return
+  if driver.application_status == "pending":
+    raise DriverApplicationGateError("application_pending", "Your driver application is pending approval")
+  if driver.application_status == "rejected":
+    raise DriverApplicationGateError("application_rejected", "Your driver application was rejected")
+  raise DriverApplicationGateError(
+    "application_not_approved",
+    "Your driver application is not approved",
+  )
+
+
+def require_approved_driver(
+  account: Account = Depends(require_role(AccountRole.DRIVER)),
+  db: Session = Depends(get_db),
+) -> Account:
+  """Authenticate a driver and require an approved driver profile."""
+  _require_approved_driver_profile(db, account)
+  return account
+
+
+def require_approved_account(
+  account: Account = Depends(get_current_account),
+  db: Session = Depends(get_db),
+) -> Account:
+  """Preserve non-driver access while gating drivers on application approval."""
+  if account.role == AccountRole.DRIVER:
+    _require_approved_driver_profile(db, account)
+  return account
+
+
+def require_admin_or_approved_driver(
+  account: Account = Depends(require_role(AccountRole.ADMIN, AccountRole.DRIVER)),
+  db: Session = Depends(get_db),
+) -> Account:
+  """Preserve the trip-detail role policy while gating its driver callers."""
+  if account.role == AccountRole.DRIVER:
+    _require_approved_driver_profile(db, account)
+  return account
 
 
 def get_driver_profile(db: Session, account: Account) -> User:

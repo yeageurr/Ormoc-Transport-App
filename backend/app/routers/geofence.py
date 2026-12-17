@@ -8,8 +8,7 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.terminal import Terminal
 from app.models.trip import Trip
-from app.core.permissions import get_driver_profile, require_role
-from app.enums import AccountRole
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.services.geofence_service import process_vehicle_position
 
 router = APIRouter()
@@ -24,7 +23,7 @@ class GeofencePing(BaseModel):
 def geofence_ping(
   payload: GeofencePing,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   """Detect terminal entry for the driver's linked vehicle before a trip.
 

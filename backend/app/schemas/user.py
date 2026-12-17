@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 import re
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
@@ -84,6 +85,12 @@ class UserUpdate(BaseModel):
 class UserUpdateResponse(UserResponse):
   email_verification_pending: bool = False
   pending_email: EmailStr | None = None
+
+
+class DriverApplicationStatusResponse(BaseModel):
+  application_status: Literal["pending", "approved", "rejected"]
+  submitted_at: datetime | None
+  rejection_reason: str | None
 
 
 class EmailOtpVerify(BaseModel):

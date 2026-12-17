@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.permissions import get_driver_profile, require_role
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.database import get_db
 from app.enums import AccountRole, VehicleActivityStatus
 from app.models.account import Account
@@ -472,7 +472,7 @@ async def passenger_queue_heartbeat(
 @router.get("/passenger-queue/driver/count", response_model=PassengerQueueCountResponse)
 def get_driver_passenger_queue_count(
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   driver = get_driver_profile(db, current_driver)
   now_ph = datetime.now(PH)

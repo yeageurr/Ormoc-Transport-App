@@ -8,7 +8,7 @@ from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.vehicle import VehicleResponse, VehicleAdminResponse
 from app.schemas.user import UserResponse
-from app.core.permissions import require_role
+from app.core.permissions import require_role, require_approved_driver
 from app.enums import AccountRole, AccountStatus, VehicleActivityStatus
 
 router = APIRouter()
@@ -124,7 +124,7 @@ def list_borrowable_vehicles(
 @router.get("/driver/mine", response_model=VehicleResponse)
 def get_my_vehicle(
   db: Session = Depends(get_db),
-  driver_account: Account = Depends(require_role(AccountRole.DRIVER)),
+  driver_account: Account = Depends(require_approved_driver),
 ):
   """Return the vehicle assigned to the authenticated driver for reservation forms."""
   user = (

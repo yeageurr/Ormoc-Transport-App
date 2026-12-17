@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal
 from app.core.security import decode_access_token
 from app.models.account import Account
-from app.enums import AccountStatus
+from app.models.user import User
+from app.enums import AccountRole, AccountStatus
 from app.websocket.connection_manager import manager
 
 router = APIRouter()
@@ -53,6 +54,12 @@ async def websocket_endpoint(websocket: WebSocket):
     if account is None or account.status != AccountStatus.ACTIVE or account.must_change_password:
       await websocket.close(code=4401)
       return
+    if account.role == AccountRole.DRIVER:
+      driver = db.query(User).filter(User.account_id == account.account_id).first()
+      if driver is None or driver.application_status != "approved":
+        reason = "Driver application is not approved"
+        await websocket.close(code=1008, reason=reason)
+        return
   finally:
     db.close()
 

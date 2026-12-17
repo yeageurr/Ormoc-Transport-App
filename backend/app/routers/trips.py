@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_driver_profile, require_role
+from app.core.permissions import get_driver_profile, require_role, require_approved_driver, require_admin_or_approved_driver
 from app.database import get_db
 from app.enums import AccountRole, TripStatus, VehicleActivityStatus, VehicleCondition
 from app.models.account import Account
@@ -59,7 +59,7 @@ def _route_label(trip: Trip, terminal_name: str) -> str | None:
 def start_trip(
   payload: TripStart,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   """Start a route-based trip leg using its route, driver, and vehicle records."""
   driver = get_driver_profile(db, current_driver)
@@ -134,7 +134,7 @@ def pause_trip(
   trip_id: int,
   payload: TripPauseRequest | None = None,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   """Record a pause marker without suspending GPS collection."""
   trip = db.query(Trip).filter(Trip.trip_id == trip_id).first()
@@ -179,7 +179,7 @@ def pause_trip(
 def resume_trip(
   trip_id: int,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   """Close the latest pause marker; trip GPS collection has remained active."""
   trip = db.query(Trip).filter(Trip.trip_id == trip_id).first()
@@ -213,7 +213,7 @@ def resume_trip(
 def end_trip(
   trip_id: int,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   trip = db.query(Trip).filter(Trip.trip_id == trip_id).with_for_update().first()
   if trip is None:
@@ -235,7 +235,7 @@ def end_trip(
 @router.get("/driver/mine", response_model=list[DriverTripResponse])
 def list_my_trips(
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   driver = get_driver_profile(db, current_driver)
   trips = (
@@ -276,7 +276,7 @@ def list_my_trips(
 @router.get("/driver/summary", response_model=DriverDailySummary)
 def get_my_daily_summary(
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
   now = datetime.now(PH)
   day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -300,7 +300,7 @@ def get_my_daily_summary(
 def get_trip(
   trip_id: int,
   db: Session = Depends(get_db),
-  current_account: Account = Depends(require_role(AccountRole.ADMIN, AccountRole.DRIVER)),
+  current_account: Account = Depends(require_admin_or_approved_driver),
 ):
   trip = db.query(Trip).filter(Trip.trip_id == trip_id).first()
   if trip is None:

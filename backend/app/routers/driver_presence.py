@@ -3,9 +3,8 @@ from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_driver_profile, require_role
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.database import get_db
-from app.enums import AccountRole
 from app.models.account import Account
 from app.models.driver_availability_request import DriverAvailabilityRequest
 from app.models.driver_presence import DriverPresence
@@ -29,7 +28,7 @@ def _build_presence_upsert(driver_id: int):
 @router.post("/heartbeat", response_model=DriverHeartbeatResponse)
 def driver_heartbeat(
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ) -> DriverHeartbeatResponse:
   driver = get_driver_profile(db, current_driver)
   db.execute(_build_presence_upsert(driver.user_id))

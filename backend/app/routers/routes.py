@@ -5,7 +5,7 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.route import Route
 from app.schemas.route import RouteDirectionsRequest, RouteGeometry, RouteResponse
-from app.core.permissions import get_current_account, require_role
+from app.core.permissions import require_role, require_approved_account
 from app.enums import AccountRole, AuditAction
 from app.services.audit_service import log_action
 from app.services.mapbox_directions_service import get_driving_route
@@ -14,12 +14,12 @@ router = APIRouter()
 
 
 @router.get("", response_model=list[RouteResponse])
-def list_routes(db: Session = Depends(get_db), current_account: Account = Depends(get_current_account), ):
+def list_routes(db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account), ):
   return db.query(Route).filter(Route.is_active.is_(True)).all()
 
 
 @router.get("/{route_id}", response_model=RouteResponse)
-def get_route(route_id: int, db: Session = Depends(get_db), current_account: Account = Depends(get_current_account), ):
+def get_route(route_id: int, db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account), ):
   route = db.query(Route).filter(Route.route_id == route_id, Route.is_active.is_(True)).first()
 
   if route is None:

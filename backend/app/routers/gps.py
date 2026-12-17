@@ -10,15 +10,14 @@ from app.models.trip import Trip
 from app.models.gps_log import GpsLog
 from app.models.driver_location import DriverLocation
 from app.schemas.gps_log import CurrentLocationPing, GpsPing, GpsLogResponse
-from app.core.permissions import get_driver_profile, require_role
-from app.enums import AccountRole
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.services.eta_service import record_eta_prediction
 
 router = APIRouter()
 
 
 @router.post("/current")
-def update_current_location( payload: CurrentLocationPing, db: Session = Depends(get_db), current_driver: Account = Depends(require_role(AccountRole.DRIVER)), ):
+def update_current_location( payload: CurrentLocationPing, db: Session = Depends(get_db), current_driver: Account = Depends(require_approved_driver), ):
   """Store the latest foreground fix for the Commuter live map."""
   driver = get_driver_profile(db, current_driver)
 
@@ -71,7 +70,7 @@ def log_gps_ping(
   payload: GpsPing,
   background_tasks: BackgroundTasks,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ):
 
   trip = db.query(Trip).filter(Trip.trip_id == payload.trip_id).first()
@@ -112,7 +111,7 @@ def log_gps_ping(
 def get_trip_path(
   trip_id: int,
   db: Session = Depends(get_db),
-  current_account: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_account: Account = Depends(require_approved_driver),
 ):
   """Full GPS trail for a trip — used to draw the route path after the fact."""
   trip = db.query(Trip).filter(Trip.trip_id == trip_id).first()

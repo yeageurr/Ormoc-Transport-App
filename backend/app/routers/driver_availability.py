@@ -1,9 +1,8 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
-from app.core.permissions import get_driver_profile, require_role
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.database import get_db
-from app.enums import AccountRole
 from app.models.account import Account
 from app.schemas.driver_availability_request import (
   DriverAvailabilityRequestRespond,
@@ -23,7 +22,7 @@ def respond_to_availability_request(
   request_id: int,
   payload: DriverAvailabilityRequestRespond,
   db: Session = Depends(get_db),
-  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_driver: Account = Depends(require_approved_driver),
 ) -> DriverAvailabilityRequestResponded:
   driver = get_driver_profile(db, current_driver)
   return respond_to_driver_availability_request(

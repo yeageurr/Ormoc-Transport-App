@@ -5,7 +5,7 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.notification import Notification
 from app.schemas.notification import NotificationResponse
-from app.core.permissions import require_role, get_current_account
+from app.core.permissions import require_approved_account
 from app.enums import NotificationType
 from app.websocket.connection_manager import manager
 
@@ -45,7 +45,7 @@ async def send_targeted_notification(
 @router.get("/mine", response_model=list[NotificationResponse])
 def list_my_notifications(
   db: Session = Depends(get_db),
-  current_account: Account = Depends(get_current_account),
+  current_account: Account = Depends(require_approved_account),
 ):
   return (
     db.query(Notification)
@@ -59,7 +59,7 @@ def list_my_notifications(
 def mark_notification_read(
   notification_id: int,
   db: Session = Depends(get_db),
-  current_account: Account = Depends(get_current_account),
+  current_account: Account = Depends(require_approved_account),
 ):
   notification = db.query(Notification).filter(Notification.notification_id == notification_id).first()
   if notification is None:

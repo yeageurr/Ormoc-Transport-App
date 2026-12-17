@@ -10,8 +10,14 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
-from app.schemas.user import EmailOtpVerify, UserResponse, UserUpdate, UserUpdateResponse
-from app.core.permissions import get_current_account, require_role
+from app.schemas.user import (
+  DriverApplicationStatusResponse,
+  EmailOtpVerify,
+  UserResponse,
+  UserUpdate,
+  UserUpdateResponse,
+)
+from app.core.permissions import require_role, require_approved_account
 from app.core.security import verify_password
 from app.enums import AccountRole
 from app.services.audit_service import log_action
@@ -23,7 +29,7 @@ router = APIRouter()
 
 
 @router.get("/me", response_model=UserResponse)
-def get_my_profile(db: Session = Depends(get_db), current_account: Account = Depends(get_current_account), ):
+def get_my_profile(db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account), ):
   user = (
     db.query(User)
     .options(
@@ -45,7 +51,7 @@ def get_my_profile(db: Session = Depends(get_db), current_account: Account = Dep
 
 
 @router.patch("/me", response_model=UserUpdateResponse)
-def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depends(get_db), current_account: Account = Depends(get_current_account), ):
+def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account), ):
   user = db.query(User).filter(User.account_id == current_account.account_id).first()
   if user is None:
     raise HTTPException(
@@ -178,7 +184,7 @@ def update_my_profile(payload: UserUpdate, request: Request, db: Session = Depen
 
 
 @router.post("/me/verify-email", response_model=UserResponse)
-def verify_my_email(payload: EmailOtpVerify, request: Request, db: Session = Depends(get_db), current_account: Account = Depends(get_current_account)):
+def verify_my_email(payload: EmailOtpVerify, request: Request, db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account)):
   user = db.query(User).filter(User.account_id == current_account.account_id).first()
   verification = db.query(EmailVerification).filter(
     EmailVerification.account_id == current_account.account_id
@@ -230,7 +236,7 @@ def verify_my_email(payload: EmailOtpVerify, request: Request, db: Session = Dep
 
 
 @router.post("/me/verify-email/resend")
-def resend_my_email_code(db: Session = Depends(get_db), current_account: Account = Depends(get_current_account)):
+def resend_my_email_code(db: Session = Depends(get_db), current_account: Account = Depends(require_approved_account)):
   verification = db.query(EmailVerification).filter(
     EmailVerification.account_id == current_account.account_id
   ).first()
@@ -258,6 +264,24 @@ def resend_my_email_code(db: Session = Depends(get_db), current_account: Account
     raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
   db.commit()
   return {"detail": "A new verification code was sent"}
+
+
+@router.get("/me/application", response_model=DriverApplicationStatusResponse)
+def get_my_application_status(
+  db: Session = Depends(get_db),
+  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+) -> DriverApplicationStatusResponse:
+  user = db.query(User).filter(User.account_id == current_driver.account_id).first()
+  if user is None:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail="No driver application linked to this account",
+    )
+  return DriverApplicationStatusResponse(
+    application_status=user.application_status,
+    submitted_at=user.submitted_at,
+    rejection_reason=user.rejection_reason if user.application_status == "rejected" else None,
+  )
 
 
 # Endpoint for an admin checking a driver profile

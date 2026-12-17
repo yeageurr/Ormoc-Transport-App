@@ -4,7 +4,26 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 
+class DriverApplicationGateError(StarletteHTTPException):
+  def __init__(self, application_code: str, message: str):
+    super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=message)
+    self.application_code = application_code
+
+
 def register_exception_handlers(app: FastAPI) -> None:
+
+  @app.exception_handler(DriverApplicationGateError)
+  async def driver_application_gate_handler(request: Request, exc: DriverApplicationGateError):
+    return JSONResponse(
+      status_code=exc.status_code,
+      content={
+        "error": {
+          "code": exc.status_code,
+          "message": exc.detail,
+          "details": {"application_code": exc.application_code},
+        }
+      },
+    )
 
   @app.exception_handler(StarletteHTTPException)
   async def http_exception_handler(request: Request, exc: StarletteHTTPException):

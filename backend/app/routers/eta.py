@@ -4,9 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session, joinedload
 
-from app.core.permissions import get_driver_profile, require_role
+from app.core.permissions import get_driver_profile, require_approved_driver
 from app.database import get_db
-from app.enums import AccountRole
 from app.models.account import Account
 from app.models.gps_log import GpsLog
 from app.models.trip import Trip
@@ -27,7 +26,7 @@ class EtaResponse(BaseModel):
 def get_trip_eta(
   trip_id: int,
   db: Session = Depends(get_db),
-  current_account: Account = Depends(require_role(AccountRole.DRIVER)),
+  current_account: Account = Depends(require_approved_driver),
 ):
   """Return a transparent distance/speed estimate for the Driver's active trip.
 
