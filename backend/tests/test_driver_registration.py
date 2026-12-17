@@ -1,0 +1,393 @@
+from datetime import datetime, timedelta
+import asyncio
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+from fastapi import FastAPI
+from fastapi import HTTPException
+from starlette.requests import Request
+from starlette.responses import Response
+from sqlalchemy.exc import IntegrityError
+from pydantic import ValidationError
+
+from app.core.driver_registration_rate_limit import (
+  REGISTRATION_RATE_LIMIT_ATTEMPTS,
+  REGISTRATION_RATE_LIMIT_WINDOW_SECONDS,
+  DriverRegistrationRateLimitMiddleware,
+  consume_registration_attempt,
+  get_client_ip,
+  reset_registration_rate_limit_state,
+  _attempts_by_ip,
+)
+from app.core.security import verify_password
+from app.enums import AccountRole, AccountStatus
+from app.models.account import Account
+from app.models.audit_log import AuditLog
+from app.models.user import User
+from app.routers.auth import register_driver_account
+from app.schemas.auth import DriverRegistrationRequest, DriverRegistrationResponse
+from app.schemas.user import EmailOtpVerify
+from app.services import driver_registration
+
+
+PH = ZoneInfo("Asia/Manila")
+
+
+@pytest.fixture(autouse=True)
+def reset_registration_limiter():
+  reset_registration_rate_limit_state()
+  yield
+  reset_registration_rate_limit_state()
+
+
+def _payload_values(**changes):
+  values = {
+    "first_name": "Sample",
+    "last_name": "Driver",
+    "contact_number": "09123456789",
+    "email": "  Example@Email.com ",
+    "license_num": "ABC1234567890",
+    "license_expiry": datetime.now(PH) + timedelta(days=10),
+    "password": "StrongPass1",
+  }
+  values.update(changes)
+  return values
+
+
+def _payload(**changes):
+  return DriverRegistrationRequest(**_payload_values(**changes))
+
+
+class FakeQuery:
+  def __init__(self, db, model):
+    self.db = db
+    self.model = model
+    self.conditions = ()
+
+  def filter(self, *conditions):
+    self.conditions = conditions
+    self.db.conditions.extend((self.model, condition) for condition in conditions)
+    return self
+
+  def first(self):
+    for condition in self.conditions:
+      left = condition.left
+      field = getattr(left, "key", None)
+      if field is None and hasattr(left, "clauses"):
+        field = next(iter(left.clauses)).key
+      conflict = self.db.conflicts.get((self.model, field))
+      if conflict is not None:
+        return conflict
+    return None
+
+
+class FakeSession:
+  def __init__(self, conflicts=None, conflicts_after_rollback=None, fail_on_flush=None):
+    self.conflicts = conflicts or {}
+    self.conflicts_after_rollback = conflicts_after_rollback
+    self.fail_on_flush = fail_on_flush
+    self.added = []
+    self.conditions = []
+    self.flush_count = 0
+    self.commit_count = 0
+    self.rollback_count = 0
+
+  def query(self, model):
+    return FakeQuery(self, model)
+
+  def add(self, value):
+    self.added.append(value)
+
+  def flush(self):
+    self.flush_count += 1
+    if self.fail_on_flush == self.flush_count:
+      raise IntegrityError("insert", {}, ValueError("simulated unique violation"))
+    for value in self.added:
+      if isinstance(value, Account) and value.account_id is None:
+        value.account_id = 101
+      if isinstance(value, User) and value.user_id is None:
+        value.user_id = 202
+
+  def commit(self):
+    self.commit_count += 1
+
+  def rollback(self):
+    self.rollback_count += 1
+    if self.conflicts_after_rollback is not None:
+      self.conflicts = self.conflicts_after_rollback
+
+
+def _patch_id_generators(monkeypatch):
+  monkeypatch.setattr(driver_registration, "generate_account_code", lambda db: "2026123")
+  monkeypatch.setattr(driver_registration, "generate_driver_id", lambda db: "12345-2026")
+
+
+def test_registration_creates_pending_active_driver_with_hashed_password_and_audit(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession()
+  payload = _payload()
+
+  response = register_driver_account(payload=payload, db=db)
+
+  account = next(row for row in db.added if isinstance(row, Account))
+  driver = next(row for row in db.added if isinstance(row, User))
+  audit = next(row for row in db.added if isinstance(row, AuditLog))
+  assert response.model_dump() == {
+    "driver_id": "12345-2026",
+    "application_status": "pending",
+  }
+  assert account.username == payload.contact_number
+  assert account.role == AccountRole.DRIVER
+  assert account.status == AccountStatus.ACTIVE
+  assert account.must_change_password is False
+  assert account.email == "example@email.com"
+  assert verify_password(payload.password, account.password_hash)
+  assert driver.application_status == "pending"
+  assert driver.email == "example@email.com"
+  assert driver.license_expiry == payload.license_expiry
+  assert driver.vehicle is None
+  assert audit.actor_id is None
+  assert audit.actor_type == "public"
+  assert db.commit_count == 1
+
+
+@pytest.mark.parametrize(
+  ("model", "field", "payload_changes", "message_field"),
+  [
+    (Account, "username", {}, "contact_number"),
+    (User, "contact_number", {}, "contact_number"),
+    (User, "license_num", {}, "license_num"),
+    (Account, "email", {}, "email"),
+    (User, "email", {}, "email"),
+  ],
+)
+def test_duplicate_prechecks_return_field_specific_conflicts(
+  model, field, payload_changes, message_field
+):
+  db = FakeSession(conflicts={(model, field): object()})
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload(**payload_changes))
+
+  assert caught.value.status_code == 409
+  assert message_field in caught.value.detail
+  assert db.added == []
+  assert db.commit_count == 0
+
+
+def test_expired_license_is_rejected_and_expiry_value_is_not_modified():
+  db = FakeSession()
+  expired = _payload(license_expiry=datetime.now(PH) - timedelta(days=1))
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, expired)
+
+  assert caught.value.status_code == 422
+  assert "expired" in caught.value.detail.lower()
+  assert db.added == []
+
+
+def test_license_expiry_date_today_is_still_valid(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession()
+  today_expiry = _payload(license_expiry=datetime.now(PH).replace(hour=0, minute=0, second=0, microsecond=0))
+
+  driver_registration.register_driver(db, today_expiry)
+
+  driver = next(row for row in db.added if isinstance(row, User))
+  assert driver.license_expiry == today_expiry.license_expiry
+
+
+def test_weak_password_is_rejected_by_registration_schema():
+  with pytest.raises(ValueError, match="Password must be at least 8 characters"):
+    _payload(password="weakpass")
+
+
+def test_invalid_phone_number_is_rejected_by_registration_schema():
+  with pytest.raises(ValueError, match="Contact number must be exactly 11 digits"):
+    _payload(contact_number="0912345")
+
+
+@pytest.mark.parametrize("code", ["123456", "12x456"])
+def test_email_otp_code_validator_accepts_only_six_digits(code):
+  if code == "123456":
+    assert EmailOtpVerify(code=code).code == code
+  else:
+    with pytest.raises(ValidationError):
+      EmailOtpVerify(code=code)
+
+
+def test_registration_strips_names_and_license_and_rejects_blank_values():
+  payload = _payload(
+    first_name="  Ana  ",
+    last_name=" Driver ",
+    license_num=" ABC123 ",
+  )
+  assert payload.first_name == "Ana"
+  assert payload.last_name == "Driver"
+  assert payload.license_num == "ABC123"
+
+  with pytest.raises(ValidationError):
+    _payload(first_name="   ")
+  with pytest.raises(ValidationError):
+    _payload(license_num="   ")
+
+
+def test_registration_rejects_password_over_72_utf8_bytes():
+  password = "A" + ("a" * 71) + "1"
+  assert len(password.encode("utf-8")) == 73
+
+  with pytest.raises(ValidationError, match="72 UTF-8 bytes"):
+    _payload(password=password)
+
+
+def test_registration_non_string_email_is_a_validation_error():
+  with pytest.raises(ValidationError):
+    DriverRegistrationRequest.model_validate(_payload_values(email=123))
+
+
+def test_registration_empty_email_is_normalized_to_none():
+  assert _payload(email="   ").email is None
+
+
+def test_integrity_error_reruns_duplicate_checks_and_returns_same_field_error(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession(
+    conflicts_after_rollback={(User, "license_num"): object()},
+    fail_on_flush=1,
+  )
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload())
+
+  assert caught.value.status_code == 409
+  assert "license_num" in caught.value.detail
+  assert db.rollback_count == 1
+  assert db.commit_count == 0
+
+
+def test_unmatched_integrity_error_returns_generic_conflict(monkeypatch):
+  _patch_id_generators(monkeypatch)
+  db = FakeSession(fail_on_flush=1)
+
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload())
+
+  assert caught.value.status_code == 409
+  assert "conflicting record" in caught.value.detail
+  assert db.rollback_count == 1
+
+
+def test_rightmost_forwarded_for_entry_is_used_and_missing_header_falls_back():
+  forwarded = SimpleNamespace(
+    headers={"x-forwarded-for": "198.51.100.10, 203.0.113.20"},
+    client=SimpleNamespace(host="10.0.0.5"),
+  )
+  direct = SimpleNamespace(headers={}, client=SimpleNamespace(host="10.0.0.6"))
+  empty_forwarded = SimpleNamespace(
+    headers={"x-forwarded-for": "198.51.100.10,   "},
+    client=SimpleNamespace(host="10.0.0.7"),
+  )
+
+  assert get_client_ip(forwarded) == "203.0.113.20"
+  assert get_client_ip(direct) == "10.0.0.6"
+  assert get_client_ip(empty_forwarded) == "10.0.0.7"
+
+
+def test_registration_email_prechecks_are_case_insensitive():
+  db = FakeSession()
+
+  assert driver_registration._duplicate_field(db, _payload()) is None
+  email_conditions = [
+    condition for model, condition in db.conditions
+    if getattr(condition.left, "name", None) == "lower"
+  ]
+
+  assert len(email_conditions) == 2
+  assert {str(condition.left) for condition in email_conditions} == {
+    "lower(accounts.email)",
+    "lower(users.email)",
+  }
+
+
+def test_registration_route_is_public_and_has_the_limited_response_schema():
+  from app.main import app
+
+  operation = app.openapi()["paths"]["/auth/register-driver"]["post"]
+  assert "security" not in operation
+  response_schema = operation["responses"]["201"]["content"]["application/json"]["schema"]
+  assert response_schema["$ref"].endswith("/DriverRegistrationResponse")
+  assert set(DriverRegistrationRequest.model_fields) == {
+    "first_name",
+    "last_name",
+    "contact_number",
+    "email",
+    "license_num",
+    "license_expiry",
+    "password",
+  }
+  assert set(DriverRegistrationResponse.model_fields) == {"driver_id", "application_status"}
+
+
+def test_registration_limiter_allows_ten_then_returns_retry_after_for_each_attempt(monkeypatch):
+  app = FastAPI()
+  middleware = DriverRegistrationRateLimitMiddleware(app)
+  current_time = [100.0]
+  monkeypatch.setattr("app.core.driver_registration_rate_limit.monotonic", lambda: current_time[0])
+
+  async def call_next(_request):
+    return Response(status_code=422)
+
+  def dispatch_once():
+    scope = {
+      "type": "http",
+      "asgi": {"version": "3.0"},
+      "http_version": "1.1",
+      "method": "POST",
+      "scheme": "http",
+      "path": "/auth/register-driver",
+      "raw_path": b"/auth/register-driver",
+      "query_string": b"",
+      "root_path": "",
+      "headers": [(b"x-forwarded-for", b"198.51.100.10, 203.0.113.20")],
+      "client": ("10.0.0.5", 1234),
+      "server": ("test", 80),
+    }
+    return asyncio.run(middleware.dispatch(Request(scope), call_next))
+
+  for _ in range(REGISTRATION_RATE_LIMIT_ATTEMPTS):
+    assert dispatch_once().status_code == 422
+
+  denied = dispatch_once()
+  assert denied.status_code == 429
+  assert denied.headers["retry-after"] == str(REGISTRATION_RATE_LIMIT_WINDOW_SECONDS)
+  blocked_again = dispatch_once()
+  assert blocked_again.status_code == 429
+  assert blocked_again.headers["retry-after"] == denied.headers["retry-after"]
+
+  current_time[0] += REGISTRATION_RATE_LIMIT_WINDOW_SECONDS + 1
+  allowed_after_oldest_expires = dispatch_once()
+  assert allowed_after_oldest_expires.status_code == 422
+
+
+def test_cors_is_outermost_so_limiter_responses_get_cors_headers():
+  from fastapi.middleware.cors import CORSMiddleware
+  from app.main import app
+
+  assert app.user_middleware[0].cls is CORSMiddleware
+  assert app.user_middleware[1].cls is DriverRegistrationRateLimitMiddleware
+
+
+def test_stale_ip_entries_are_purged_and_window_rolls_forward():
+  assert consume_registration_attempt("stale-ip", now=0) is None
+  for index in range(REGISTRATION_RATE_LIMIT_ATTEMPTS):
+    assert consume_registration_attempt("active-ip", now=100 + index) is None
+  assert consume_registration_attempt("active-ip", now=200) == 3500
+  assert len(_attempts_by_ip["active-ip"]) == REGISTRATION_RATE_LIMIT_ATTEMPTS
+
+  assert consume_registration_attempt(
+    "other-ip",
+    now=REGISTRATION_RATE_LIMIT_WINDOW_SECONDS + 1,
+  ) is None
+  assert "stale-ip" not in _attempts_by_ip

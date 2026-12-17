@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability, dashboard_trips
 from app.websocket import ws_router
 from app.core.exceptions import register_exception_handlers
+from app.core.driver_registration_rate_limit import DriverRegistrationRateLimitMiddleware
 from app.jobs.auto_end_trips import run_trip_auto_end_job
 from app.services.eta_service import initialize_eta_model
 
@@ -40,6 +41,7 @@ app = FastAPI(
   lifespan=lifespan,
 )
 
+app.add_middleware(DriverRegistrationRateLimitMiddleware)
 app.add_middleware(
   CORSMiddleware,
   allow_origins=ALLOWED_ORIGINS,

@@ -1,10 +1,10 @@
 from datetime import datetime
 import re
-
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
 from app.enums import AccountStatus, AccountRole
 from app.schemas.vehicle import VehicleBase, VehicleResponse
+from app.schemas.validators import validate_contact_number as _validate_contact_number
 
 
 # ---------- Account ----------
@@ -44,9 +44,7 @@ class DriverCreate(UserBase):
   @field_validator("contact_number")
   @classmethod
   def validate_contact_number(cls, value: str) -> str:
-    if not re.fullmatch(r"\d{11}", value):
-      raise ValueError("Contact number must be exactly 11 digits")
-    return value
+    return _validate_contact_number(value) or value
 
   @model_validator(mode="after")
   def validate_vehicle_choice(self):
@@ -80,9 +78,7 @@ class UserUpdate(BaseModel):
   @field_validator("contact_number")
   @classmethod
   def validate_contact_number(cls, value: str | None) -> str | None:
-    if value is not None and not re.fullmatch(r"\d{11}", value):
-      raise ValueError("Contact number must be exactly 11 digits")
-    return value
+    return _validate_contact_number(value)
 
 
 class UserUpdateResponse(UserResponse):

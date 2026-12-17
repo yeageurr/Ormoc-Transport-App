@@ -1,15 +1,60 @@
 import re
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, EmailStr, field_validator, model_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.enums import AccountRole
+from app.schemas.validators import validate_contact_number, validate_password_strength as _validate_password_strength
 
 
 class LoginRequest(BaseModel):
   username: str
   password: str
   portal: Literal["admin", "driver"]
+
+
+class DriverRegistrationRequest(BaseModel):
+  first_name: str = Field(min_length=1, max_length=50)
+  last_name: str = Field(min_length=1, max_length=50)
+  contact_number: str
+  email: EmailStr | None = None
+  license_num: str = Field(min_length=1, max_length=13)
+  license_expiry: datetime
+  password: str
+
+  @field_validator("first_name", "last_name", "license_num", mode="before")
+  @classmethod
+  def normalize_required_text(cls, value: object) -> object:
+    if isinstance(value, str):
+      return value.strip()
+    return value
+
+  @field_validator("contact_number")
+  @classmethod
+  def validate_contact_number(cls, value: str) -> str:
+    return validate_contact_number(value) or value
+
+  @field_validator("email", mode="before")
+  @classmethod
+  def normalize_email(cls, value: object) -> object:
+    if isinstance(value, str):
+      normalized = value.strip().lower()
+      return normalized or None
+    return value
+
+  @field_validator("password")
+  @classmethod
+  def validate_registration_password(cls, value: str) -> str:
+    value = _validate_password_strength(value)
+    if len(value.encode("utf-8")) > 72:
+      raise ValueError("Password must be no more than 72 UTF-8 bytes")
+    return value
+
+
+class DriverRegistrationResponse(BaseModel):
+  driver_id: str
+  application_status: Literal["pending"]
 
 
 class TokenResponse(BaseModel):
@@ -38,13 +83,7 @@ class ChangePasswordRequest(BaseModel):
     Symbols remain optional. A Python regex is used here because Pydantic's
     default regex engine intentionally does not support look-ahead patterns.
     """
-    password_pattern = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")
-    if not password_pattern.fullmatch(value):
-      raise ValueError(
-        "Password must be at least 8 characters and include an uppercase letter, "
-        "a lowercase letter, and a number"
-      )
-    return value
+    return _validate_password_strength(value)
 
 
 class PasswordChangeOtpRequest(BaseModel):
@@ -70,13 +109,7 @@ class PasswordChangeComplete(BaseModel):
   @field_validator("new_password")
   @classmethod
   def validate_password_strength(cls, value: str) -> str:
-    password_pattern = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")
-    if not password_pattern.fullmatch(value):
-      raise ValueError(
-        "Password must be at least 8 characters and include an uppercase letter, "
-        "a lowercase letter, and a number"
-      )
-    return value
+    return _validate_password_strength(value)
 
 
 class VerifyPasswordRequest(BaseModel):
@@ -111,13 +144,7 @@ class ResetPasswordRequest(BaseModel):
   @field_validator("new_password")
   @classmethod
   def validate_password_strength(cls, value: str) -> str:
-    password_pattern = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")
-    if not password_pattern.fullmatch(value):
-      raise ValueError(
-        "Password must be at least 8 characters and include an uppercase letter, "
-        "a lowercase letter, and a number"
-      )
-    return value
+    return _validate_password_strength(value)
 
 
 class PasswordResetDestination(BaseModel):
@@ -168,10 +195,4 @@ class PasswordResetComplete(BaseModel):
   @field_validator("new_password")
   @classmethod
   def validate_new_password(cls, value: str) -> str:
-    password_pattern = re.compile(r"^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$")
-    if not password_pattern.fullmatch(value):
-      raise ValueError(
-        "Password must be at least 8 characters and include an uppercase letter, "
-        "a lowercase letter, and a number"
-      )
-    return value
+    return _validate_password_strength(value)

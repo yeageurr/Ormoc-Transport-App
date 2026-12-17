@@ -23,6 +23,8 @@ from app.schemas.auth import (
   AdminEmailChangeRequest,
   AdminEmailChangeVerify,
   ForgotPasswordRequest,
+  DriverRegistrationRequest,
+  DriverRegistrationResponse,
   LoginRequest,
   PasswordResetCodeRequest,
   PasswordResetCodeVerify,
@@ -37,6 +39,7 @@ from app.services.audit_service import log_action
 from app.services.email_service import EmailDeliveryError, send_email_verification_code, send_password_reset_code, send_password_reset_email
 from app.services.sms_service import SmsDeliveryError, send_password_reset_sms, send_sms
 from app.services.account_activity_email import notify_password_changed
+from app.services.driver_registration import register_driver
 
 router = APIRouter()
 PASSWORD_RECOVERY_ROLES = (AccountRole.DRIVER, AccountRole.ADMIN)
@@ -126,6 +129,22 @@ def verify_current_password(
     # is invalid. 401 is handled globally by the web clients as session expiry.
     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Password verification failed")
   return {"verified": True}
+
+
+@router.post(
+  "/register-driver",
+  response_model=DriverRegistrationResponse,
+  status_code=status.HTTP_201_CREATED,
+)
+def register_driver_account(
+  payload: DriverRegistrationRequest,
+  db: Session = Depends(get_db),
+):
+  driver = register_driver(db, payload)
+  return DriverRegistrationResponse(
+    driver_id=driver.driver_id,
+    application_status=driver.application_status,
+  )
 
 
 @router.post("/login")
