@@ -22,15 +22,10 @@ def generate_temp_password(num: str) -> str:
   return num
 
 
-@router.get("/portal-users")
-def list_portal_users(
-  db: Session = Depends(get_db),
-  admin: Account = Depends(require_role(AccountRole.ADMIN)),
-):
-  """Return driver account and current route-trip details for the admin portal."""
-  users = (
+def _build_portal_users_query(db: Session):
+  return (
     db.query(User)
-    .join(Account)
+    .join(Account, User.account_id == Account.account_id)
     .filter(Account.role == AccountRole.DRIVER)
     .options(
       joinedload(User.account),
@@ -38,8 +33,16 @@ def list_portal_users(
       joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
     )
     .order_by(Account.created_on.desc())
-    .all()
   )
+
+
+@router.get("/portal-users")
+def list_portal_users(
+  db: Session = Depends(get_db),
+  admin: Account = Depends(require_role(AccountRole.ADMIN)),
+):
+  """Return driver account and current route-trip details for the admin portal."""
+  users = _build_portal_users_query(db).all()
   rows = []
   for user in users:
     trip = (
@@ -116,15 +119,10 @@ def _admin_driver_response(driver: User) -> dict:
   return response
 
 
-@router.get("/drivers", response_model=list[DriverAdminResponse])
-def list_drivers(
-  application_status: Literal["pending", "approved", "rejected"] | None = None,
-  db: Session = Depends(get_db),
-  admin: Account = Depends(require_role(AccountRole.ADMIN)),
-):
+def _build_admin_drivers_query(db: Session, application_status: str | None):
   query = (
     db.query(User)
-    .join(Account)
+    .join(Account, User.account_id == Account.account_id)
     .filter(Account.role == AccountRole.DRIVER)
     .options(
       joinedload(User.account),
@@ -134,7 +132,16 @@ def list_drivers(
   )
   if application_status is not None:
     query = query.filter(User.application_status == application_status)
-  drivers = query.all()
+  return query
+
+
+@router.get("/drivers", response_model=list[DriverAdminResponse])
+def list_drivers(
+  application_status: Literal["pending", "approved", "rejected"] | None = None,
+  db: Session = Depends(get_db),
+  admin: Account = Depends(require_role(AccountRole.ADMIN)),
+):
+  drivers = _build_admin_drivers_query(db, application_status).all()
   return [
     {
       **_admin_driver_response(driver),

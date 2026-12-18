@@ -24,6 +24,32 @@ def _application_item(user: User) -> DriverApplicationItem:
   return DriverApplicationItem.model_validate(user)
 
 
+def _build_driver_applications_query(
+  db: Session,
+  *,
+  status_filter: ApplicationStatus | None,
+  driver_id: str | None,
+):
+  query = (
+    db.query(User)
+    .join(Account, User.account_id == Account.account_id)
+    .filter(Account.role == AccountRole.DRIVER)
+  )
+  if status_filter is not None:
+    query = query.filter(User.application_status == status_filter)
+  if driver_id is not None:
+    query = query.filter(User.driver_id == driver_id)
+  return query
+
+
+def _build_driver_application_lookup_query(db: Session, user_id: int):
+  return (
+    db.query(User)
+    .join(Account, User.account_id == Account.account_id)
+    .filter(User.user_id == user_id, Account.role == AccountRole.DRIVER)
+  )
+
+
 def list_driver_applications(
   db: Session,
   *,
@@ -32,11 +58,11 @@ def list_driver_applications(
   page: int,
   limit: int,
 ) -> DriverApplicationListResponse:
-  query = db.query(User).join(Account).filter(Account.role == AccountRole.DRIVER)
-  if status_filter is not None:
-    query = query.filter(User.application_status == status_filter)
-  if driver_id is not None:
-    query = query.filter(User.driver_id == driver_id)
+  query = _build_driver_applications_query(
+    db,
+    status_filter=status_filter,
+    driver_id=driver_id,
+  )
 
   total = query.count()
   users = (
@@ -54,12 +80,7 @@ def list_driver_applications(
 
 
 def get_driver_application(db: Session, user_id: int) -> DriverApplicationItem:
-  user = (
-    db.query(User)
-    .join(Account)
-    .filter(User.user_id == user_id, Account.role == AccountRole.DRIVER)
-    .first()
-  )
+  user = _build_driver_application_lookup_query(db, user_id).first()
   if user is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=DRIVER_APPLICATION_NOT_FOUND)
   return _application_item(user)
@@ -85,12 +106,7 @@ def build_review_claim_statement(
 
 
 def _require_driver_applicant(db: Session, user_id: int) -> User:
-  user = (
-    db.query(User)
-    .join(Account)
-    .filter(User.user_id == user_id, Account.role == AccountRole.DRIVER)
-    .first()
-  )
+  user = _build_driver_application_lookup_query(db, user_id).first()
   if user is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=DRIVER_APPLICATION_NOT_FOUND)
   return user

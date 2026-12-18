@@ -10,8 +10,9 @@ from fastapi import FastAPI, HTTPException
 from fastapi.dependencies.utils import request_params_to_args
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from sqlalchemy import Update
+from sqlalchemy import Update, func, select
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import BindParameter
 
 from app.core.permissions import _require_approved_driver_profile, _resolve_current_account, get_current_account, require_role
@@ -30,6 +31,8 @@ from app.services.driver_application_resubmit import resubmit_driver_application
 from app.services.driver_applications_admin import (
   DRIVER_APPLICATION_NOT_FOUND,
   DRIVER_APPLICATION_NOT_PENDING,
+  _build_driver_application_lookup_query,
+  _build_driver_applications_query,
   approve_driver_application,
   build_review_claim_statement,
   get_driver_application,
@@ -293,6 +296,69 @@ def test_review_claim_is_guarded_by_pending_status_and_returns_user_id():
   assert "RETURNING users.user_id" in sql
   assert "reviewed_by=801" in sql
   assert "reviewed_at=now()" in sql
+
+
+def _compiled_postgresql(query):
+  return str(query.statement.compile(dialect=postgresql.dialect()))
+
+
+def test_driver_application_list_queries_compile_with_account_onclause_and_filters():
+  # An unbound real SQLAlchemy Session builds the production Query without connecting.
+  with Session() as db:
+    variants = [
+      (None, None),
+      ("pending", None),
+      (None, "DRV-0041"),
+      ("rejected", "DRV-0042"),
+    ]
+    for status_filter, driver_id in variants:
+      query = _build_driver_applications_query(
+        db,
+        status_filter=status_filter,
+        driver_id=driver_id,
+      )
+      sql = _compiled_postgresql(query)
+      count_sql = str(
+        select(func.count())
+        .select_from(query.statement.subquery())
+        .compile(dialect=postgresql.dialect())
+      )
+      assert "JOIN accounts ON users.account_id = accounts.account_id" in sql
+      assert "JOIN accounts ON users.account_id = accounts.account_id" in count_sql
+      assert "accounts.role" in sql
+      if status_filter is not None:
+        assert "users.application_status" in sql
+      if driver_id is not None:
+        assert "users.driver_id" in sql
+
+
+def test_driver_application_detail_and_review_lookup_query_compiles_with_account_onclause():
+  with Session() as db:
+    # get_driver_application and _require_driver_applicant share this exact builder.
+    query = _build_driver_application_lookup_query(db, 41)
+    sql = _compiled_postgresql(query)
+  assert "JOIN accounts ON users.account_id = accounts.account_id" in sql
+  assert "users.user_id" in sql
+  assert "accounts.role" in sql
+
+
+@pytest.mark.parametrize("application_status", [None, "pending", "approved", "rejected"])
+def test_accounts_drivers_query_compiles_with_account_onclause_and_status_filter(application_status):
+  with Session() as db:
+    query = accounts_router._build_admin_drivers_query(db, application_status)
+    sql = _compiled_postgresql(query)
+  assert "JOIN accounts ON users.account_id = accounts.account_id" in sql
+  assert "accounts.role" in sql
+  if application_status is not None:
+    assert "users.application_status" in sql
+
+
+def test_accounts_portal_users_query_compiles_with_account_onclause():
+  with Session() as db:
+    query = accounts_router._build_portal_users_query(db)
+    sql = _compiled_postgresql(query)
+  assert "JOIN accounts ON users.account_id = accounts.account_id" in sql
+  assert "accounts.role" in sql
 
 
 @pytest.mark.parametrize("decision,expected", [("approved", "approved"), ("rejected", "rejected")])
