@@ -69,6 +69,7 @@ class UserResponse(UserBase):
 
 class DriverAdminResponse(UserResponse):
   """Driver profile plus the assigned vehicle details for admin management."""
+  application_status: Literal["pending", "approved", "rejected"]
   vehicle_details: VehicleResponse | None = None
 
 

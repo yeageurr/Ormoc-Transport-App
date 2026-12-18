@@ -40,7 +40,7 @@ class User(Base):
     nullable=True,
   )
   reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-  rejection_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+  rejection_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
   profile_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
   license_photo_path: Mapped[str | None] = mapped_column(String(255), nullable=True)
   submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

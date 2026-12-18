@@ -1,4 +1,5 @@
 from zoneinfo import ZoneInfo
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
@@ -107,6 +108,7 @@ def _vehicle_summary(vehicle: Vehicle | None):
 
 def _admin_driver_response(driver: User) -> dict:
   response = UserResponse.model_validate(driver).model_dump()
+  response["application_status"] = driver.application_status
   response["vehicle_details"] = (
     VehicleResponse.model_validate(driver.active_vehicle).model_dump()
     if driver.active_vehicle else None
@@ -116,10 +118,11 @@ def _admin_driver_response(driver: User) -> dict:
 
 @router.get("/drivers", response_model=list[DriverAdminResponse])
 def list_drivers(
+  application_status: Literal["pending", "approved", "rejected"] | None = None,
   db: Session = Depends(get_db),
   admin: Account = Depends(require_role(AccountRole.ADMIN)),
 ):
-  drivers = (
+  query = (
     db.query(User)
     .join(Account)
     .filter(Account.role == AccountRole.DRIVER)
@@ -128,8 +131,10 @@ def list_drivers(
       joinedload(User.vehicle).joinedload(Vehicle.borrower_assignments),
       joinedload(User.borrower_assignments).joinedload(VehicleBorrowerAssignment.vehicle),
     )
-    .all()
   )
+  if application_status is not None:
+    query = query.filter(User.application_status == application_status)
+  drivers = query.all()
   return [
     {
       **_admin_driver_response(driver),
