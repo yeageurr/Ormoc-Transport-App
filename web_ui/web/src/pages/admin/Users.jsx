@@ -17,6 +17,7 @@ export default function Users() {
   const [error, setError] = useState(null);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [applicationStatusFilter, setApplicationStatusFilter] = useState("all");
   const [actioningId, setActioningId] = useState(null);
   const [pendingAction, setPendingAction] = useState(null);
   const [toast, setToast] = useState(null);
@@ -51,9 +52,11 @@ export default function Users() {
       const matchesSearch = fullName.includes(search.toLowerCase());
       const status = driver.account?.status;
       const matchesStatus = statusFilter === "all" || status === statusFilter;
-      return matchesSearch && matchesStatus;
+      const applicationStatus = driver.application_status;
+      const matchesApplicationStatus = applicationStatusFilter === "all" || applicationStatus === applicationStatusFilter;
+      return matchesSearch && matchesStatus && matchesApplicationStatus;
     });
-  }, [drivers, search, statusFilter]);
+  }, [drivers, search, statusFilter, applicationStatusFilter]);
 
   const showToast = (type, message) => setToast({ type, message });
 
@@ -89,6 +92,15 @@ export default function Users() {
     );
   };
 
+  const applicationStatusBadge = (status) => {
+    const styles = {
+      pending: "border-[#f2d9a8] bg-[#fff8e8] text-[#8a5b12]",
+      approved: "border-[#c8e5d4] bg-[#eef9f2] text-[#39734e]",
+      rejected: "border-[#f4c7c7] bg-[#fff0f0] text-[#a33a3a]",
+    };
+    return <span className={`inline-flex w-fit items-center rounded-full border px-2 py-0.5 text-[10px] font-medium capitalize ${styles[status] || "border-[#d6e2e8] bg-[#f2f6f8] text-[#647c87]"}`}>{status || "Unknown"}</span>;
+  };
+
   return (
       <div className="flex min-h-0 flex-1 flex-col">
         <Toast toast={toast} onDismiss={() => setToast(null)} />
@@ -98,6 +110,7 @@ export default function Users() {
 
         <div className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 px-[5px]">
           <AdminSearchField value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search drivers, phone, plate..." />
+          <div className="flex flex-wrap gap-2 max-[520px]:w-full">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -113,6 +126,13 @@ export default function Users() {
               </option>
             ))}
           </select>
+          <select aria-label="Filter by application status" value={applicationStatusFilter} onChange={(e) => setApplicationStatusFilter(e.target.value)} className={`${adminFilterClassName} max-[520px]:w-full`}>
+            <option value="all">All applications</option>
+            <option value="pending">Pending</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+          </select>
+          </div>
         </div>
 
         {error && (
@@ -145,6 +165,7 @@ export default function Users() {
                   <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Email</th>
                   <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Contact #</th>
                   <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Status</th>
+                  <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Application</th>
                   <th className="border-b border-[#9daeb7] px-[9px] py-[10px] font-semibold">Actions</th>
                 </tr>
               </thead>
@@ -159,6 +180,7 @@ export default function Users() {
                     <td className="px-[9px] py-0">{driver.email || "—"}</td>
                     <td className="px-[9px] py-0">{driver.contact_number}</td>
                     <td className="px-[9px] py-0">{statusBadge(driver.account?.status)}</td>
+                    <td className="px-[9px] py-0">{applicationStatusBadge(driver.application_status)}</td>
                     <td className="px-[9px] py-0">
                       <div className="flex items-center gap-2">
                         <button
@@ -182,7 +204,7 @@ export default function Users() {
                       <h2 className="m-0 truncate text-sm font-semibold text-[#244659]">{driver.first_name} {driver.last_name}</h2>
                       <p className="mb-0 mt-1 text-xs text-[#647c87]">Driver ID: {driver.driver_id || "—"}</p>
                     </div>
-                    {statusBadge(driver.account?.status)}
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">{statusBadge(driver.account?.status)}{applicationStatusBadge(driver.application_status)}</div>
                   </div>
                   <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                     <div className="min-w-0"><dt className="text-[#718792]">Vehicle</dt><dd className="m-0 truncate font-semibold text-[#29485a]">{driver.vehicle_plate_number?.toUpperCase() || "—"}</dd></div>
