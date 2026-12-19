@@ -28,28 +28,31 @@ interface NotificationCenterValue {
 const NotificationCenterContext = createContext<NotificationCenterValue | undefined>(undefined);
 
 export function NotificationCenterProvider({ children }: { children: ReactNode }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, canAccessDriverApp } = useAuth();
+  const canPollNotifications = isAuthenticated && canAccessDriverApp;
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [notifications, setNotifications] = useState<DriverNotification[]>([]);
 
   const loadNotifications = useCallback(async () => {
+    if (!canPollNotifications) return;
     setIsLoading(true);
     try {
       setNotifications(await getMyNotifications());
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [canPollNotifications]);
 
   const openNotifications = useCallback(() => {
+    if (!canPollNotifications) return;
     setIsOpen(true);
     void loadNotifications();
-  }, [loadNotifications]);
+  }, [canPollNotifications, loadNotifications]);
 
   useEffect(() => {
-    if (!isAuthenticated) {
-      setNotifications([]);
+    if (!canPollNotifications) {
+      if (!isAuthenticated) setNotifications([]);
       return;
     }
 
@@ -69,7 +72,7 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
       clearInterval(interval);
       subscription.remove();
     };
-  }, [isAuthenticated]);
+  }, [canPollNotifications, isAuthenticated]);
 
   const markRead = useCallback(async (notificationId: number) => {
     const notification = notifications.find((item) => item.notification_id === notificationId);

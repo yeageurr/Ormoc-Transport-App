@@ -17,13 +17,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { getCurrentUser, loginDriver } from '@/api/authAPI';
+import { getCurrentUser, getMyApplicationStatus, isKnownApplicationStatus, isSessionRevoked, loginDriver } from '@/api/authAPI';
 import { useAuth } from '@/hooks/useAuth';
 
 export default function LoginScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ username?: string; registrationPrefill?: string }>();
-  const { signIn } = useAuth();
+  const { signIn, signOut } = useAuth();
 
   const [usernameOverride, setUsernameOverride] = useState<string | null>(null);
   const registrationPrefill = params.registrationPrefill === 'true';
@@ -45,13 +45,55 @@ export default function LoginScreen() {
     setLoading(true);
     try {
       const response = await loginDriver(username.trim(), password);
-      // Read the persisted account state with the newly saved token. The login
-      // response is a fallback if this follow-up request hits a transient error.
-      const account = await getCurrentUser().catch(() => response.user);
+      // Use /auth/me to establish the account role. Its driver application
+      // field is not authoritative; driver status comes from its own endpoint.
+      let authMeSucceeded = false;
+      const account = await getCurrentUser().then((user) => {
+        authMeSucceeded = true;
+        return user;
+      }).catch(() => response.user);
       const requiresPasswordChange = Boolean(
         account.must_change_password ?? response.must_change_password,
       );
-      signIn(account.first_name, requiresPasswordChange);
+      const accountRole = typeof account?.role === 'string' && account.role.trim()
+        ? account.role
+        : null;
+      if (!accountRole) {
+        signIn(account.first_name, requiresPasswordChange, null, 'error');
+        return;
+      }
+
+      if (accountRole === 'driver') {
+        if (!authMeSucceeded) {
+          signIn(account.first_name, requiresPasswordChange, accountRole, 'error');
+          return;
+        }
+
+        try {
+          const application = await getMyApplicationStatus();
+          const applicationStatus = isKnownApplicationStatus(application?.application_status)
+            ? application.application_status
+            : 'error';
+          signIn(account.first_name, requiresPasswordChange, accountRole, applicationStatus);
+          if (requiresPasswordChange) {
+            router.replace('/change-password' as never);
+          } else if (applicationStatus === 'pending' || applicationStatus === 'rejected') {
+            router.replace('/application' as never);
+          } else if (applicationStatus === 'approved') {
+            router.replace('/tabs' as never);
+          }
+        } catch (statusError) {
+          if (isSessionRevoked(statusError)) {
+            await signOut();
+            throw statusError;
+          }
+          signIn(account.first_name, requiresPasswordChange, accountRole, 'error');
+        }
+        return;
+      }
+
+      // Preserve existing behavior for any account that is not a driver.
+      signIn(account.first_name, requiresPasswordChange, accountRole, 'approved');
       router.replace((requiresPasswordChange ? '/change-password' : '/tabs') as never);
     } catch (loginError) {
       if (axios.isAxiosError(loginError)) {

@@ -1,6 +1,29 @@
-import axios from 'axios';
+import axios, { isAxiosError } from 'axios';
 import type { AxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
+
+export type ApplicationStatus = 'unknown' | 'pending' | 'rejected' | 'approved' | 'error';
+export type KnownApplicationStatus = Exclude<ApplicationStatus, 'unknown' | 'error'>;
+
+export interface ApplicationStatusResponse {
+  application_status: KnownApplicationStatus;
+  submitted_at: string | null;
+  rejection_reason: string | null;
+  followup_available_at: string | null;
+  followup_cooldown_until: string | null;
+  can_follow_up: boolean;
+  server_time: string;
+  first_name: string | null;
+  last_name: string | null;
+  contact_number: string | null;
+  email: string | null;
+  license_num: string | null;
+  license_expiry: string | null;
+  username: string | null;
+}
+
+type ApplicationStatusHandler = (status: 'pending' | 'rejected') => void;
+let applicationStatusHandler: ApplicationStatusHandler | null = null;
 
 // Configure this per environment. For USB development, adb reverse maps the
 // device's 127.0.0.1:8000 to the backend running on the development machine.
@@ -14,6 +37,13 @@ export const authClient = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+export function registerApplicationStatusHandler(handler: ApplicationStatusHandler): () => void {
+  applicationStatusHandler = handler;
+  return () => {
+    if (applicationStatusHandler === handler) applicationStatusHandler = null;
+  };
+}
 
 export interface LoginResponse {
   access_token: string;
@@ -106,6 +136,15 @@ export async function getCurrentUser(): Promise<AuthenticatedUser> {
   return data;
 }
 
+export async function getMyApplicationStatus(): Promise<ApplicationStatusResponse> {
+  const { data } = await authClient.get<ApplicationStatusResponse>('/users/me/application');
+  return data;
+}
+
+export function isKnownApplicationStatus(value: unknown): value is KnownApplicationStatus {
+  return value === 'pending' || value === 'rejected' || value === 'approved';
+}
+
 /**
  * Account status is checked by the backend on every authenticated request.
  * Only authentication failures and account deactivation should end a local
@@ -140,3 +179,19 @@ authClient.interceptors.request.use(async (config) => {
   }
   return config;
 });
+
+authClient.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (isAxiosError<{ error?: { details?: { application_code?: unknown } } }>(error)) {
+      const responseUrl = error.config?.url?.split('?')[0] ?? '';
+      const isApplicationStatusRequest = responseUrl.endsWith('/users/me/application');
+      const applicationCode = error.response?.data?.error?.details?.application_code;
+      if (error.response?.status === 403 && !isApplicationStatusRequest) {
+        if (applicationCode === 'application_pending') applicationStatusHandler?.('pending');
+        if (applicationCode === 'application_rejected') applicationStatusHandler?.('rejected');
+      }
+    }
+    return Promise.reject(error);
+  },
+);
