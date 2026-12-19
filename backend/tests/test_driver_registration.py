@@ -164,6 +164,27 @@ def test_registration_creates_pending_active_driver_with_hashed_password_and_aud
   assert db.commit_count == 1
 
 
+@pytest.mark.parametrize(
+  "license_expiry",
+  [
+    "2030-01-29",
+    "2030-01-29T00:00:00+08:00",
+    datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc),
+  ],
+)
+def test_registration_stores_license_expiry_as_the_normalized_instant(license_expiry, monkeypatch):
+  _patch_id_generators(monkeypatch)
+  payload = _payload(license_expiry=license_expiry)
+  db = FakeSession()
+
+  register_driver_account(payload=payload, db=db)
+
+  driver = next(row for row in db.added if isinstance(row, User))
+  expected = datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc)
+  assert payload.license_expiry == expected
+  assert driver.license_expiry == expected
+
+
 def test_alembic_scripts_have_one_head_without_loading_environment_or_database():
   backend_dir = Path(__file__).resolve().parents[1]
   scripts = ScriptDirectory(str(backend_dir / "alembic"))
@@ -197,7 +218,8 @@ def test_duplicate_prechecks_return_field_specific_conflicts(
 
 def test_expired_license_is_rejected_and_expiry_value_is_not_modified():
   db = FakeSession()
-  expired = _payload(license_expiry=datetime.now(PH) - timedelta(days=1))
+  expired_day = datetime.now(PH).date() - timedelta(days=1)
+  expired = _payload(license_expiry=expired_day.isoformat())
 
   with pytest.raises(HTTPException) as caught:
     driver_registration.register_driver(db, expired)

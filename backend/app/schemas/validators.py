@@ -1,4 +1,29 @@
 import re
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
+
+
+PH_TIMEZONE = ZoneInfo("Asia/Manila")
+
+
+def normalize_philippine_datetime(value: datetime) -> datetime:
+  """Interpret naive datetimes as Philippine local time; preserve aware inputs."""
+  if value.tzinfo is None:
+    return value.replace(tzinfo=PH_TIMEZONE)
+  return value
+
+
+def philippine_date_from_stored_datetime(value: datetime | None) -> date | None:
+  """Convert a stored timestamp to its Philippine calendar date.
+
+  Legacy naive stored values follow the commuter profile convention and are
+  treated as UTC before conversion.
+  """
+  if value is None:
+    return None
+  if value.tzinfo is None:
+    value = value.replace(tzinfo=timezone.utc)
+  return value.astimezone(PH_TIMEZONE).date()
 
 
 def validate_contact_number(value: str | None) -> str | None:

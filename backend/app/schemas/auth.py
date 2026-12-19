@@ -6,6 +6,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 
 from app.enums import AccountRole
 from app.schemas.validators import (
+  normalize_philippine_datetime,
   validate_contact_number,
   validate_driver_username,
   strip_required_text,
@@ -38,6 +39,11 @@ class DriverRegistrationRequest(BaseModel):
   @classmethod
   def validate_contact_number(cls, value: str) -> str:
     return validate_contact_number(value) or value
+
+  @field_validator("license_expiry")
+  @classmethod
+  def normalize_license_expiry(cls, value: datetime) -> datetime:
+    return normalize_philippine_datetime(value)
 
   @model_validator(mode="after")
   def normalize_username(self):
