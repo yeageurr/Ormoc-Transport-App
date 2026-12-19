@@ -145,9 +145,34 @@ export interface DriverApplicationFollowupResponse {
   followup_cooldown_until: string | null;
 }
 
+export interface DriverApplicationResubmitRequest {
+  first_name?: string;
+  last_name?: string;
+  contact_number?: string;
+  email?: string | null;
+  license_num?: string;
+  license_expiry?: string;
+  username?: string | null;
+}
+
+export interface DriverApplicationResubmitResponse {
+  driver_id: string;
+  application_status: 'pending';
+}
+
 export async function sendDriverApplicationFollowup(): Promise<DriverApplicationFollowupResponse> {
   const { data } = await authClient.post<DriverApplicationFollowupResponse>(
     '/users/me/application/followup',
+  );
+  return data;
+}
+
+export async function resubmitDriverApplication(
+  payload: DriverApplicationResubmitRequest,
+): Promise<DriverApplicationResubmitResponse> {
+  const { data } = await authClient.post<DriverApplicationResubmitResponse>(
+    '/users/me/application/resubmit',
+    payload,
   );
   return data;
 }

@@ -19,42 +19,13 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { registerDriver, type DriverRegistrationRequest } from '@/api/registrationAPI';
-
-type FieldName =
-  | 'first_name'
-  | 'last_name'
-  | 'contact_number'
-  | 'username'
-  | 'email'
-  | 'license_num'
-  | 'license_expiry'
-  | 'password'
-  | 'confirm_password';
-
-type FieldErrors = Partial<Record<FieldName, string>>;
-
-const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
-const USERNAME_RULE = /^[A-Za-z0-9_.]{3,30}$/;
-
-function getPhilippineToday(): string {
-  return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
-}
-
-function isRealDate(value: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const parsed = new Date(`${value}T00:00:00.000Z`);
-  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
-}
-
-function utf8ByteLength(value: string): number {
-  return Array.from(value).reduce((total, character) => {
-    const codePoint = character.codePointAt(0) ?? 0;
-    if (codePoint <= 0x7f) return total + 1;
-    if (codePoint <= 0x7ff) return total + 2;
-    if (codePoint <= 0xffff) return total + 3;
-    return total + 4;
-  }, 0);
-}
+import {
+  driverFieldFromUnknown,
+  friendlyDuplicate,
+  validateDriverRegistrationFields,
+  type DriverFieldErrors,
+  type DriverFieldName,
+} from '@/utils/driverFieldValidation';
 
 function getRetryAfterMessage(secondsValue: unknown): string {
   const seconds = Number(secondsValue);
@@ -66,26 +37,6 @@ function getRetryAfterMessage(secondsValue: unknown): string {
     ? `${Math.ceil(roundedSeconds / 60)} minute${Math.ceil(roundedSeconds / 60) === 1 ? '' : 's'}`
     : `${roundedSeconds} second${roundedSeconds === 1 ? '' : 's'}`;
   return `Please try again in ${wait}.`;
-}
-
-function duplicateField(message: string): FieldName | null {
-  const fields: Record<string, FieldName> = {
-    'contact_number is already registered.': 'contact_number',
-    'license_num is already registered.': 'license_num',
-    'email is already registered.': 'email',
-    'username is already registered.': 'username',
-  };
-  return fields[message] ?? null;
-}
-
-function validationField(value: unknown): FieldName | null {
-  const fields: FieldName[] = [
-    'first_name', 'last_name', 'contact_number', 'username', 'email',
-    'license_num', 'license_expiry', 'password', 'confirm_password',
-  ];
-  return typeof value === 'string' && fields.includes(value as FieldName)
-    ? value as FieldName
-    : null;
 }
 
 export default function DriverRegistrationScreen() {
@@ -100,7 +51,7 @@ export default function DriverRegistrationScreen() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [fieldErrors, setFieldErrors] = useState<DriverFieldErrors>({});
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const submitInFlight = useRef(false);
@@ -110,50 +61,21 @@ export default function DriverRegistrationScreen() {
     setConfirmPassword('');
   }, []);
 
-  const updateFieldError = (field: FieldName) => {
+  const updateFieldError = (field: DriverFieldName) => {
     setFieldErrors((current) => ({ ...current, [field]: undefined }));
     if (error) setError('');
   };
 
-  const validate = (submittedPassword: string, submittedConfirmation: string): FieldErrors => {
-    const next: FieldErrors = {};
-    const first = firstName.trim();
-    const last = lastName.trim();
-    const phone = contactNumber.trim();
-    const chosenUsername = username.trim();
-    const license = licenseNumber.trim();
-    const expiry = licenseExpiry.trim();
-    const normalizedEmail = email.trim();
-
-    if (!first) next.first_name = 'Enter your first name.';
-    if (!last) next.last_name = 'Enter your last name.';
-    if (!/^\d{11}$/.test(phone)) next.contact_number = 'Enter exactly 11 digits.';
-    if (chosenUsername && !USERNAME_RULE.test(chosenUsername)) {
-      next.username = 'Use 3 to 30 letters, numbers, underscores or periods.';
-    } else if (/^\d+$/.test(chosenUsername) && chosenUsername !== phone) {
-      next.username = 'A numeric username must match your phone number.';
-    }
-    if (normalizedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-      next.email = 'Enter a valid email address.';
-    }
-    if (license.length < 1 || license.length > 13) {
-      next.license_num = 'Enter a license number from 1 to 13 characters.';
-    }
-    if (!isRealDate(expiry)) {
-      next.license_expiry = 'Enter a real date in YYYY-MM-DD format.';
-    } else if (expiry < getPhilippineToday()) {
-      next.license_expiry = 'License expiry cannot be before today in the Philippines.';
-    }
-    if (!PASSWORD_RULE.test(submittedPassword)) {
-      next.password = 'Use at least 8 characters with uppercase, lowercase and a number.';
-    } else if (utf8ByteLength(submittedPassword) > 72) {
-      next.password = 'Password must be no more than 72 UTF-8 bytes.';
-    }
-    if (submittedPassword !== submittedConfirmation) {
-      next.confirm_password = 'Passwords do not match.';
-    }
-    return next;
-  };
+  const validate = (submittedPassword: string, submittedConfirmation: string): DriverFieldErrors =>
+    validateDriverRegistrationFields({
+      first_name: firstName,
+      last_name: lastName,
+      contact_number: contactNumber,
+      username,
+      email,
+      license_num: licenseNumber,
+      license_expiry: licenseExpiry,
+    }, submittedPassword, submittedConfirmation);
 
   const handleSubmit = async () => {
     if (submitInFlight.current) return;
@@ -198,8 +120,8 @@ export default function DriverRegistrationScreen() {
         const errorBody = registrationError.response?.data?.error;
         const message = typeof errorBody?.message === 'string' ? errorBody.message : '';
         if (statusCode === 409) {
-          const field = duplicateField(message);
-          if (field) setFieldErrors({ [field]: message || 'This value is already registered.' });
+          const duplicate = friendlyDuplicate(message, !username.trim());
+          if (duplicate) setFieldErrors({ [duplicate.field]: duplicate.message });
           else setError(message || 'This information is already registered.');
         } else if (statusCode === 429) {
           const retryAfter = registrationError.response?.headers?.['retry-after'];
@@ -207,10 +129,10 @@ export default function DriverRegistrationScreen() {
         } else if (statusCode === 422) {
           const details = errorBody?.details;
           if (Array.isArray(details)) {
-            const mappedErrors: FieldErrors = {};
+            const mappedErrors: DriverFieldErrors = {};
             let hasUnmappedError = false;
             details.forEach((item: { field?: unknown; message?: unknown }) => {
-              const field = validationField(item.field);
+              const field = driverFieldFromUnknown(item.field);
               if (field && typeof item.message === 'string') {
                 mappedErrors[field] = item.message;
               } else {
@@ -236,7 +158,7 @@ export default function DriverRegistrationScreen() {
     }
   };
 
-  const fieldStyle = (field: FieldName) => [styles.inputWrapper, fieldErrors[field] ? styles.inputError : null];
+  const fieldStyle = (field: DriverFieldName) => [styles.inputWrapper, fieldErrors[field] ? styles.inputError : null];
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
