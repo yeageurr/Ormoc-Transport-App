@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import axios from 'axios';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
   Image,
@@ -22,9 +22,14 @@ import { useAuth } from '@/hooks/useAuth';
 
 export default function LoginScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ username?: string; registrationPrefill?: string }>();
   const { signIn } = useAuth();
 
-  const [username, setUsername] = useState('');
+  const [usernameOverride, setUsernameOverride] = useState<string | null>(null);
+  const registrationPrefill = params.registrationPrefill === 'true';
+  const username = registrationPrefill && typeof params.username === 'string'
+    ? params.username
+    : usernameOverride ?? (typeof params.username === 'string' ? params.username : '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -116,7 +121,8 @@ export default function LoginScreen() {
                   autoCorrect={false}
                   value={username}
                   onChangeText={(value) => {
-                    setUsername(value);
+                    setUsernameOverride(value);
+                    if (registrationPrefill) router.setParams({ registrationPrefill: undefined });
                     clearError();
                   }}
                   returnKeyType="next"
@@ -196,6 +202,15 @@ export default function LoginScreen() {
                 hitSlop={8}
               >
                 <Text style={styles.forgotText}>Forgot password?</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  router.push('/register' as never);
+                }}
+                hitSlop={8}
+              >
+                <Text style={styles.registerText}>Create a driver account</Text>
               </Pressable>
             </View>
           </View>
@@ -362,5 +377,15 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     textAlign: 'center',
     marginBottom: 10
+  },
+  registerText: {
+    width: '100%',
+    color: COLORS.primary,
+    fontFamily: 'Poppins_500Medium',
+    fontSize: 13,
+    lineHeight: 22,
+    includeFontPadding: false,
+    textAlign: 'center',
+    marginBottom: 10,
   },
 });

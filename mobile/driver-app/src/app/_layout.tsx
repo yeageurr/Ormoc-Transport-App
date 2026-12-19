@@ -53,6 +53,7 @@ function RootNavigator() {
       <Stack.Protected guard={!isAuthenticated}>
         <Stack.Screen name="entrance" options={{ animation: 'none' }} />
         <Stack.Screen name="login" options={{ animation: 'none' }} />
+        <Stack.Screen name="register" />
         <Stack.Screen name="forgot-password" />
       </Stack.Protected>
     </Stack>
