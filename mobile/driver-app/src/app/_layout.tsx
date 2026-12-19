@@ -90,7 +90,7 @@ function ApplicationCheckScreen({ loading, onRetry }: { loading: boolean; onRetr
     <View style={gateStyles.screen}>
       {loading || retrying ? <ActivityIndicator size="large" color="#00A99D" /> : null}
       <Text style={gateStyles.title}>
-        {loading ? 'Checking application status…' : 'Could not check your application status.'}
+        {loading ? 'Loading…' : 'Could not check your application status.'}
       </Text>
       {!loading ? (
         <Pressable accessibilityRole="button" onPress={() => void retry()} style={gateStyles.button}>

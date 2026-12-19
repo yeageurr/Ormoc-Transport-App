@@ -17,13 +17,13 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { getCurrentUser, getMyApplicationStatus, isKnownApplicationStatus, isSessionRevoked, loginDriver } from '@/api/authAPI';
+import { getCurrentUser, isSessionRevoked, loginDriver } from '@/api/authAPI';
 import { useAuth } from '@/hooks/useAuth';
 
 export default function LoginScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ username?: string; registrationPrefill?: string }>();
-  const { signIn, signOut } = useAuth();
+  const { signIn, signOut, refreshApplicationStatus } = useAuth();
 
   const [usernameOverride, setUsernameOverride] = useState<string | null>(null);
   const registrationPrefill = params.registrationPrefill === 'true';
@@ -33,6 +33,7 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [checkingApplicationStatus, setCheckingApplicationStatus] = useState(false);
   const [error, setError] = useState('');
 
   const handleLogin = async (): Promise<void> => {
@@ -70,10 +71,8 @@ export default function LoginScreen() {
         }
 
         try {
-          const application = await getMyApplicationStatus();
-          const applicationStatus = isKnownApplicationStatus(application?.application_status)
-            ? application.application_status
-            : 'error';
+          setCheckingApplicationStatus(true);
+          const applicationStatus = (await refreshApplicationStatus()) ?? 'error';
           signIn(account.first_name, requiresPasswordChange, accountRole, applicationStatus);
           if (requiresPasswordChange) {
             router.replace('/change-password' as never);
@@ -88,6 +87,8 @@ export default function LoginScreen() {
             throw statusError;
           }
           signIn(account.first_name, requiresPasswordChange, accountRole, 'error');
+        } finally {
+          setCheckingApplicationStatus(false);
         }
         return;
       }
@@ -236,6 +237,9 @@ export default function LoginScreen() {
                 )}
               </Pressable>
             </View>
+            {checkingApplicationStatus ? (
+              <Text style={styles.checkingStatusText}>Checking application status…</Text>
+            ) : null}
 
             <View style={styles.forgotWrap}>
               <Pressable
@@ -391,6 +395,13 @@ const styles = StyleSheet.create({
   },
   loginButtonDisabled: {
     opacity: 0.7,
+  },
+  checkingStatusText: {
+    marginTop: 8,
+    color: COLORS.placeholder,
+    fontFamily: 'Poppins_400Regular',
+    fontSize: 11,
+    textAlign: 'center',
   },
   loginButtonContent: {
     flexDirection: 'row',

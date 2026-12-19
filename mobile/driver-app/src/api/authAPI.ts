@@ -141,6 +141,17 @@ export async function getMyApplicationStatus(): Promise<ApplicationStatusRespons
   return data;
 }
 
+export interface DriverApplicationFollowupResponse {
+  followup_cooldown_until: string | null;
+}
+
+export async function sendDriverApplicationFollowup(): Promise<DriverApplicationFollowupResponse> {
+  const { data } = await authClient.post<DriverApplicationFollowupResponse>(
+    '/users/me/application/followup',
+  );
+  return data;
+}
+
 export function isKnownApplicationStatus(value: unknown): value is KnownApplicationStatus {
   return value === 'pending' || value === 'rejected' || value === 'approved';
 }

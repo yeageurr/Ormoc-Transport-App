@@ -10,6 +10,7 @@ import {
   logoutDriver as logoutDriverRequest,
   registerApplicationStatusHandler,
   type ApplicationStatus,
+  type ApplicationStatusResponse,
 } from '@/api/authAPI';
 
 const SESSION_CHECK_INTERVAL_MS = 15_000;
@@ -22,6 +23,8 @@ interface AuthContextValue {
   accountRole: string | null;
   isDriver: boolean;
   applicationStatus: ApplicationStatus;
+  applicationDetails: ApplicationStatusResponse | null;
+  applicationDetailsReceivedAt: number | null;
   canAccessDriverApp: boolean;
   signIn: (
     fullName?: string | null,
@@ -32,6 +35,7 @@ interface AuthContextValue {
   completePasswordChange: () => void;
   refreshUser: () => Promise<boolean>;
   retryApplicationStatus: () => Promise<void>;
+  refreshApplicationStatus: () => Promise<ApplicationStatus | null>;
   signOut: () => Promise<void>;
 }
 
@@ -50,6 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [accountRole, setAccountRole] = useState<string | null>(null);
   const [applicationStatus, setApplicationStatus] = useState<ApplicationStatus>('unknown');
+  const [applicationDetails, setApplicationDetails] = useState<ApplicationStatusResponse | null>(null);
+  const [applicationDetailsReceivedAt, setApplicationDetailsReceivedAt] = useState<number | null>(null);
   const applicationStatusRef = useRef<ApplicationStatus>('unknown');
   const sessionCounter = useRef(0);
   const isAuthenticatedRef = useRef(false);
@@ -72,6 +78,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setMustChangePassword(false);
       setAccountRole(null);
       updateApplicationStatus('unknown');
+      setApplicationDetails(null);
+      setApplicationDetailsReceivedAt(null);
       skipImmediateApplicationPoll.current = false;
       setIsAuthenticated(false);
     }
@@ -94,7 +102,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const next = isKnownApplicationStatus(response?.application_status)
         ? response.application_status
         : keepKnownStatusAfterFailure();
-      if (isKnownApplicationStatus(response?.application_status)) updateApplicationStatus(next);
+      if (isKnownApplicationStatus(response?.application_status)) {
+        setApplicationDetails(response);
+        setApplicationDetailsReceivedAt(Date.now());
+        updateApplicationStatus(next);
+      }
       return next;
     } catch (error) {
       if (requestSession !== sessionCounter.current) return null;
@@ -146,6 +158,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // The root retry screen remains visible; the next retry or poll can recover.
     }
   }, [refreshUser]);
+
+  const refreshApplicationStatus = useCallback(
+    () => fetchApplicationStatus(),
+    [fetchApplicationStatus],
+  );
 
   useEffect(() => registerApplicationStatusHandler((next) => {
     if (isAuthenticatedRef.current) updateApplicationStatus(next);
@@ -260,11 +277,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       accountRole,
       isDriver,
       applicationStatus,
+      applicationDetails,
+      applicationDetailsReceivedAt,
       canAccessDriverApp,
       signIn,
       completePasswordChange,
       refreshUser,
       retryApplicationStatus,
+      refreshApplicationStatus,
       signOut,
     }}>
       {children}
