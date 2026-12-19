@@ -43,6 +43,12 @@ class SharedUser:
     submitted_at=None,
     last_followup_at=None,
     rejection_reason=None,
+    first_name="Test",
+    last_name="Driver",
+    contact_number="09171234567",
+    email="test@example.test",
+    license_num="TEST123456789",
+    license_expiry=None,
   ):
     self.user_id = user_id
     self.account_id = account_id
@@ -51,6 +57,12 @@ class SharedUser:
     self.submitted_at = submitted_at
     self.last_followup_at = last_followup_at
     self.rejection_reason = rejection_reason
+    self.first_name = first_name
+    self.last_name = last_name
+    self.contact_number = contact_number
+    self.email = email
+    self.license_num = license_num
+    self.license_expiry = license_expiry
 
   def snapshot(self):
     return SimpleNamespace(**self.__dict__)
@@ -311,7 +323,10 @@ def test_pending_without_submission_time_fails_closed_for_status_and_endpoint(mo
 def test_application_status_followup_fields_by_state(user, expected_status):
   now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
   record = user(now)
-  response = get_my_application_status(FakeDatabase(record, now), SimpleNamespace(account_id=15))
+  response = get_my_application_status(
+    FakeDatabase(record, now),
+    SimpleNamespace(account_id=15, username="test.driver"),
+  )
 
   assert response.application_status == record.application_status
   assert response.submitted_at == record.submitted_at

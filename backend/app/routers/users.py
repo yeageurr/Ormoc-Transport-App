@@ -34,6 +34,7 @@ from app.services.driver_application_followup import (
   send_driver_application_followup,
 )
 from app.services.driver_application_resubmit import resubmit_driver_application
+from app.schemas.validators import philippine_date_from_stored_datetime
 
 router = APIRouter()
 
@@ -290,7 +291,23 @@ def get_my_application_status(
   db: Session = Depends(get_db),
   current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
 ) -> DriverApplicationStatusResponse:
-  return get_driver_application_status(db, current_driver.account_id)
+  application = get_driver_application_status(db, current_driver.account_id)
+  if application.application_status != "rejected":
+    return application
+
+  driver = db.query(User).filter(User.account_id == current_driver.account_id).first()
+  if driver is None:
+    return application
+
+  return application.model_copy(update={
+    "first_name": driver.first_name,
+    "last_name": driver.last_name,
+    "contact_number": driver.contact_number,
+    "email": driver.email,
+    "license_num": driver.license_num,
+    "license_expiry": philippine_date_from_stored_datetime(driver.license_expiry),
+    "username": current_driver.username,
+  })
 
 
 @router.post(

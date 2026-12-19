@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -194,11 +194,17 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
     submitted_at=None,
     rejection_reason=stored_reason,
     last_followup_at=None,
+    first_name="Ava",
+    last_name="Driver",
+    contact_number="09171234567",
+    email="ava@example.test",
+    license_num="LIC1234567890",
+    license_expiry=datetime(2030, 1, 29, tzinfo=timezone.utc),
   )
   now = datetime(2026, 12, 17, 8, 0, tzinfo=timezone.utc)
   response = users.get_my_application_status(
     db=StatusSession(user, now),
-    current_driver=SimpleNamespace(account_id=15),
+    current_driver=SimpleNamespace(account_id=15, username="ava.driver"),
   )
 
   response_data = response.model_dump()
@@ -213,6 +219,52 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
   assert response_data["followup_cooldown_until"] is None
   assert response_data["can_follow_up"] is False
   assert response_data["server_time"] == now
+  details = (
+    "first_name", "last_name", "contact_number", "email", "license_num",
+    "license_expiry", "username",
+  )
+  if application_status == "rejected":
+    assert {key: response_data[key] for key in details} == {
+      "first_name": "Ava",
+      "last_name": "Driver",
+      "contact_number": "09171234567",
+      "email": "ava@example.test",
+      "license_num": "LIC1234567890",
+      "license_expiry": date(2030, 1, 29),
+      "username": "ava.driver",
+    }
+  else:
+    assert all(response_data[key] is None for key in details)
+
+
+@pytest.mark.parametrize(
+  ("stored_expiry", "expected_date"),
+  [
+    (datetime(2030, 1, 28, 15, 59, tzinfo=timezone.utc), date(2030, 1, 28)),
+    (datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc), date(2030, 1, 29)),
+  ],
+)
+def test_rejected_application_status_returns_license_expiry_as_manila_date(
+  stored_expiry, expected_date
+):
+  user = SimpleNamespace(
+    application_status="rejected",
+    submitted_at=None,
+    rejection_reason="Please correct the details.",
+    last_followup_at=None,
+    first_name="Ava",
+    last_name="Driver",
+    contact_number="09171234567",
+    email="ava@example.test",
+    license_num="LIC1234567890",
+    license_expiry=stored_expiry,
+  )
+  response = users.get_my_application_status(
+    db=StatusSession(user),
+    current_driver=SimpleNamespace(account_id=15, username="ava.driver"),
+  )
+
+  assert response.license_expiry == expected_date
 
 
 class LoginQuery:

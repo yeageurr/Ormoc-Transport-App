@@ -15,6 +15,7 @@ from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.routers import users as users_router
 from app.schemas.user import DriverApplicationResubmitRequest
+from app.services.driver_registration import PH_TIMEZONE
 from app.services.driver_application_resubmit import (
   RESUBMIT_CLAIM_FAILED_MESSAGE,
   RESUBMIT_CONFLICT_MESSAGE,
@@ -219,6 +220,68 @@ def test_resubmit_can_change_each_field_independently(field, value, expected):
     assert db.account.username == expected
   else:
     assert getattr(db.driver, field) == expected
+
+
+@pytest.mark.parametrize(
+  "license_expiry",
+  [
+    "2030-01-29",
+    "2030-01-29T00:00:00+08:00",
+    datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc),
+  ],
+)
+def test_resubmit_stores_license_expiry_as_the_normalized_instant(license_expiry):
+  db = FakeSession()
+  payload = _payload(license_expiry=license_expiry)
+
+  _resubmit(db, payload)
+
+  expected = datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc)
+  assert payload.license_expiry == expected
+  assert db.driver.license_expiry == expected
+
+
+def test_status_prefill_date_round_trips_unchanged_through_resubmit():
+  original = datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc)
+  status_driver = SimpleNamespace(
+    application_status="rejected",
+    submitted_at=None,
+    rejection_reason="Please correct the details.",
+    last_followup_at=None,
+    first_name="Test",
+    last_name="Driver",
+    contact_number="09123456789",
+    email="test@example.test",
+    license_num="OLD1234567890",
+    license_expiry=original,
+  )
+
+  class StatusQuery:
+    def filter(self, *_conditions):
+      return self
+
+    def first(self):
+      return status_driver
+
+  class StatusSession:
+    def query(self, _model):
+      return StatusQuery()
+
+    def execute(self, _statement):
+      return SimpleNamespace(scalar_one=lambda: datetime(2026, 12, 18, tzinfo=timezone.utc))
+
+  status_response = users_router.get_my_application_status(
+    StatusSession(),
+    SimpleNamespace(account_id=15, username="test.driver"),
+  )
+  assert status_response.license_expiry.isoformat() == "2030-01-29"
+
+  db = FakeSession()
+  db.driver.license_expiry = original
+  _resubmit(db, _payload(license_expiry=status_response.license_expiry.isoformat()))
+
+  assert db.driver.license_expiry == original
+  assert db.driver.license_expiry.astimezone(PH_TIMEZONE).date() == status_response.license_expiry
 
 
 def test_resubmit_all_fields_together_and_preserves_unsubmitted_fields():

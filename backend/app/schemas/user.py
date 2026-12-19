@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 import re
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 from app.enums import AccountStatus, AccountRole
 from app.schemas.vehicle import VehicleBase, VehicleResponse
 from app.schemas.validators import (
+  normalize_philippine_datetime,
   normalize_driver_username,
   strip_required_text,
   validate_contact_number as _validate_contact_number,
@@ -126,6 +127,13 @@ class DriverApplicationResubmitRequest(BaseModel):
       return None
     return normalize_driver_username(value)
 
+  @field_validator("license_expiry")
+  @classmethod
+  def normalize_license_expiry(cls, value: datetime | None) -> datetime | None:
+    if value is None:
+      return None
+    return normalize_philippine_datetime(value)
+
   @model_validator(mode="after")
   def reject_null_required_fields(self):
     for field_name in (
@@ -153,6 +161,13 @@ class DriverApplicationStatusResponse(BaseModel):
   followup_cooldown_until: datetime | None
   can_follow_up: bool
   server_time: datetime
+  first_name: str | None = None
+  last_name: str | None = None
+  contact_number: str | None = None
+  email: str | None = None
+  license_num: str | None = None
+  license_expiry: date | None = None
+  username: str | None = None
 
 
 class DriverApplicationFollowupResponse(BaseModel):
