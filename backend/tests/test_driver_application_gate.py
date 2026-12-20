@@ -617,6 +617,12 @@ ADMIN_ONLY_ROUTE_ALLOWLIST = {
   ("GET", "/users/{user_id}"),
 }
 
+APPROVED_DRIVER_ROUTE_EXPECTATIONS = {
+  ("PUT", "/borrowing/vehicles/mine/listing"),
+  ("DELETE", "/borrowing/vehicles/mine/listing"),
+  ("GET", "/borrowing/pool"),
+}
+
 
 def _app_routes_with_prefixes(app):
   for node in app.routes:
@@ -649,6 +655,7 @@ def test_all_driver_authenticated_routes_are_gated_or_explicitly_allowlisted():
     for route, path in entries
     for method in route.methods
   }
+  assert APPROVED_DRIVER_ROUTE_EXPECTATIONS <= by_key.keys()
   assert OPEN_ROUTE_ALLOWLIST <= by_key.keys()
   assert ADMIN_ONLY_ROUTE_ALLOWLIST <= by_key.keys()
 
@@ -677,6 +684,8 @@ def test_all_driver_authenticated_routes_are_gated_or_explicitly_allowlisted():
 
     key_set = {(method, path) for method in route.methods}
     has_gate = any(call in (require_approved_driver, require_approved_account, require_admin_or_approved_driver) for call in calls)
+    if key_set & APPROVED_DRIVER_ROUTE_EXPECTATIONS:
+      assert require_approved_driver in calls, f"Borrowing route is missing the approved-driver gate: {key_set}"
     assert has_gate or key_set <= OPEN_ROUTE_ALLOWLIST or key_set <= ADMIN_ONLY_ROUTE_ALLOWLIST, (
       f"Authenticated route is missing the approved-driver gate or an explicit allowlist entry: {key_set}"
     )
