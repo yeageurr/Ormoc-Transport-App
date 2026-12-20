@@ -136,6 +136,10 @@ def _driver_assignment_summary(driver: User | None):
 
 def _admin_vehicle_response(vehicle: Vehicle) -> dict:
   response = VehicleResponse.model_validate(vehicle).model_dump()
+  response["verification_status"] = vehicle.verification_status
+  response["rejection_reason"] = vehicle.rejection_reason
+  response["reviewed_at"] = vehicle.reviewed_at
+  response["is_listed_for_borrow"] = vehicle.is_listed_for_borrow
   response["owner"] = _driver_assignment_summary(vehicle.owner)
   borrowers = [_driver_assignment_summary(assignment.borrower) for assignment in vehicle.borrower_assignments]
   response["borrowers"] = borrowers
