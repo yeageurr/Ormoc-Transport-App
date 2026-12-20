@@ -13,6 +13,7 @@ import AdminAccount from "./pages/admin/AdminAccount";
 import Vehicles from "./pages/admin/Vehicles";
 import Dashboard from "./pages/admin/Dashboard";
 import DriverApplications from "./pages/admin/DriverApplications";
+import VehicleRegistrations from "./pages/admin/VehicleRegistrations";
 import LandingPage from "./pages/public/LandingPage";
 
 
@@ -37,6 +38,7 @@ function App() {
             <Route path="/users" element={<Users />} />
             <Route path="/driver-applications" element={<DriverApplications />} />
             <Route path="/vehicles" element={<Vehicles />} />
+            <Route path="/vehicle-registrations" element={<VehicleRegistrations />} />
             <Route path="/audit-logs" element={<AuditLogs />} />
             <Route path="/account" element={<AdminAccount />} />
           </Route>

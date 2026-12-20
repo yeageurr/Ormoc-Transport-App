@@ -1,5 +1,5 @@
 import { NavLink } from "react-router-dom";
-import { Users, History, LogOut, UserCircle, UserRound, CarFront, LayoutDashboard, ClipboardCheck } from "lucide-react";
+import { Users, History, LogOut, UserCircle, UserRound, CarFront, LayoutDashboard, ClipboardCheck, FileCheck2 } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 import ormocDriverMark from "../../assets/ormoc-driver-mark.png";
 
@@ -8,6 +8,7 @@ const mainLinks = [
   { to: "/users", label: "Driver Accounts", icon: Users },
   { to: "/driver-applications", label: "Driver Applications", icon: ClipboardCheck },
   { to: "/vehicles", label: "Vehicles", icon: CarFront },
+  { to: "/vehicle-registrations", label: "Vehicle Registrations", icon: FileCheck2 },
   { to: "/audit-logs", label: "Audit Trail", icon: History },
   { to: "/account", label: "My Account", icon: UserRound },
 ];

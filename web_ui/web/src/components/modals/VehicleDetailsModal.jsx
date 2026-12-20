@@ -26,6 +26,13 @@ function activityTone(value) {
   return neutralTone;
 }
 
+function verificationTone(value) {
+  if (value === "verified") return "border-[#c8e5d4] bg-[#eef9f2] text-[#39734e]";
+  if (value === "pending") return "border-[#f2d9a8] bg-[#fff8e8] text-[#8a5b12]";
+  if (value === "rejected") return "border-[#f4c7c7] bg-[#fff0f0] text-[#a33a3a]";
+  return neutralTone;
+}
+
 function expiryState(value, isRegistered) {
   if (!value) return { text: "Not recorded", tone: neutralTone };
   const dateOnly = (date) => new Intl.DateTimeFormat("en-CA", {
@@ -115,8 +122,10 @@ export default function VehicleDetailsModal({ vehicle, onClose }) {
               <div className="space-y-1.5">
                 <StatusPair label="Condition" value={titleCase(vehicle.condition)} tone={conditionTone(vehicle.condition)} />
                 <StatusPair label="Activity" value={titleCase(vehicle.activity_status)} tone={activityTone(vehicle.activity_status)} />
+                <StatusPair label="Verification" value={titleCase(vehicle.verification_status)} tone={verificationTone(vehicle.verification_status)} />
                 <StatusPair label="Registration" value={vehicle.is_registered ? "Registered" : "Not registered"} tone={vehicle.is_registered ? "border-[#c8e5d4] bg-[#eef9f2] text-[#39734e]" : neutralTone} />
                 <StatusPair label="Expiry" value={expiry.text} tone={expiry.tone} />
+                {vehicle.verification_status === "rejected" && vehicle.rejection_reason && <InfoPair label="Rejection reason">{vehicle.rejection_reason}</InfoPair>}
               </div>
             </section>
 

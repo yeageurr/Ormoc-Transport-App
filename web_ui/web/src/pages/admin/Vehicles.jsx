@@ -36,6 +36,11 @@ function StatusBadge({ value, kind = "neutral" }) {
         : value === "loading" ? "border-[#f2d9a8] bg-[#fff8e8] text-[#8a5b12]"
           : value === "on-route" ? "border-[#b8dcf2] bg-[#eef8ff] text-[#17658c]"
             : "border-[#d6e2e8] bg-[#f2f6f8] text-[#486371]"
+      : kind === "verification"
+        ? value === "verified" ? "border-[#c8e5d4] bg-[#eef9f2] text-[#39734e]"
+          : value === "pending" ? "border-[#f2d9a8] bg-[#fff8e8] text-[#8a5b12]"
+            : value === "rejected" ? "border-[#f4c7c7] bg-[#fff0f0] text-[#a33a3a]"
+              : "border-[#d6e2e8] bg-[#f2f6f8] text-[#486371]"
       : "border-[#d6e2e8] bg-[#f2f6f8] text-[#486371]";
   return <span className={`inline-flex max-w-full items-center rounded-full border px-2.5 py-1 text-xs font-medium ${tone}`}>{titleCase(value)}</span>;
 }
@@ -99,8 +104,8 @@ export default function Vehicles() {
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 py-10 text-center text-[#718792]"><CarFront size={48} strokeWidth={1.3} /><p className="m-0 text-xl font-semibold">No vehicles found</p><p className="m-0 text-sm">Try another search.</p></div>
         ) : <>
           <div className="overflow-x-auto"><table className="w-full min-w-[900px] table-fixed border-collapse text-left text-[13px] text-[#29485a]">
-            <colgroup><col className="w-[17%]" /><col className="w-[18%]" /><col className="w-[22%]" /><col className="w-[11%]" /><col className="w-[10%]" /><col className="w-[14%]" /><col className="w-[8%]" /></colgroup>
-            <thead className="bg-white"><tr>{["Plate", "Primary owner", "Borrowers", "Condition", "Activity", "Registration expiry", "Actions"].map((label) => <th key={label} className="border-b border-[#9daeb7] px-3 py-3 text-[13px] font-semibold leading-tight">{label}</th>)}</tr></thead>
+            <colgroup><col className="w-[15%]" /><col className="w-[17%]" /><col className="w-[19%]" /><col className="w-[9%]" /><col className="w-[9%]" /><col className="w-[14%]" /><col className="w-[11%]" /><col className="w-[6%]" /></colgroup>
+            <thead className="bg-white"><tr>{["Plate", "Primary owner", "Borrowers", "Condition", "Activity", "Registration expiry", "Verification", "Actions"].map((label) => <th key={label} className="border-b border-[#9daeb7] px-3 py-3 text-[13px] font-semibold leading-tight">{label}</th>)}</tr></thead>
             <tbody>{filteredVehicles.map((vehicle) => {
               const registration = registrationStatus(vehicle.registry_expiration, vehicle.is_registered);
               return <tr key={vehicle.vehicle_id} className="border-b border-[#d6e2e8] last:border-b-0 hover:bg-[#f5fbff]">
@@ -110,6 +115,7 @@ export default function Vehicles() {
               <td className="px-3 py-3.5"><StatusBadge value={vehicle.condition} kind="condition" /></td>
               <td className="px-3 py-3.5"><StatusBadge value={vehicle.activity_status} kind="activity" /></td>
               <td className="px-3 py-3.5"><span title={registration.label} className={`inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-medium ${registration.tone}`}>{dateLabel(vehicle.registry_expiration)}</span>{registration.label !== "Valid" && registration.label !== "Not recorded" && <span className="mt-1 block text-xs font-medium text-[#647c87]">{registration.label}</span>}</td>
+              <td className="px-3 py-3.5"><StatusBadge value={vehicle.verification_status} kind="verification" /></td>
               <td className="px-1 py-2"><VehicleActions vehicle={vehicle} onDetails={() => openDetails(vehicle)} /></td>
             </tr>;
             })}</tbody>
