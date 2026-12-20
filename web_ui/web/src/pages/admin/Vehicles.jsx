@@ -99,11 +99,11 @@ export default function Vehicles() {
         <span className="text-sm font-medium text-[#647c87]">{filteredVehicles.length} vehicles</span>
       </div>
       {error && <div role="alert" className="mb-3 shrink-0 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>}
-      <div className="rounded-[5px] border border-[#a8d5e8] bg-white px-[10px] py-[7px]">
+      <div className="rounded-[5px] border border-[#a8d5e8] bg-white px-[10px] py-[7px] flex min-h-0 flex-1 flex-col overflow-hidden">
         {isLoading ? <p className="p-5 text-sm text-[#718792]">Loading vehicles…</p> : filteredVehicles.length === 0 ? (
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 py-10 text-center text-[#718792]"><CarFront size={48} strokeWidth={1.3} /><p className="m-0 text-xl font-semibold">No vehicles found</p><p className="m-0 text-sm">Try another search.</p></div>
         ) : <>
-          <div className="overflow-x-auto"><table className="w-full min-w-[900px] table-fixed border-collapse text-left text-[13px] text-[#29485a]">
+          <div className="min-h-0 flex-1 overflow-auto"><table className="w-full min-w-[900px] table-fixed border-collapse text-left text-[13px] text-[#29485a]">
             <colgroup><col className="w-[15%]" /><col className="w-[17%]" /><col className="w-[19%]" /><col className="w-[9%]" /><col className="w-[9%]" /><col className="w-[14%]" /><col className="w-[11%]" /><col className="w-[6%]" /></colgroup>
             <thead className="bg-white"><tr>{["Plate", "Primary owner", "Borrowers", "Condition", "Activity", "Registration expiry", "Verification", "Actions"].map((label) => <th key={label} className="border-b border-[#9daeb7] px-3 py-3 text-[13px] font-semibold leading-tight">{label}</th>)}</tr></thead>
             <tbody>{filteredVehicles.map((vehicle) => {
