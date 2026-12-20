@@ -214,16 +214,20 @@ def list_borrowable_vehicles(
   admin: Account = Depends(require_role(AccountRole.ADMIN)),
 ):
   """Vehicles with an active owner that can accept additional driver assignments."""
+  return _build_borrowable_vehicles_query(db).all()
+
+
+def _build_borrowable_vehicles_query(db: Session):
   return (
     db.query(Vehicle)
     .join(User, Vehicle.owner_id == User.user_id)
     .join(Account, User.account_id == Account.account_id)
     .filter(
       Vehicle.activity_status == VehicleActivityStatus.ACTIVE,
+      Vehicle.verification_status == "verified",
       Account.status == AccountStatus.ACTIVE,
     )
     .order_by(Vehicle.plate_number.asc())
-    .all()
   )
 
 

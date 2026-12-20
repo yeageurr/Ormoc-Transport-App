@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.enums import AccountRole, AccountStatus, VehicleCondition, VehicleActivityStatus
@@ -58,3 +59,7 @@ class VehicleAdminResponse(VehicleResponse):
   """Vehicle details with the primary owner and current borrower assignments."""
   owner: VehicleAdminDriverSummary
   borrowers: list[VehicleAdminDriverSummary] = Field(default_factory=list)
+  verification_status: Literal["pending", "verified", "rejected"]
+  rejection_reason: str | None
+  reviewed_at: datetime | None
+  is_listed_for_borrow: bool

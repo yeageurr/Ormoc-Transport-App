@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
-from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability, dashboard_trips, driver_applications_admin
+from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifications, audit_logs, terminals, routes, users, commuter, eta, eta_model_admin, eta_study_admin, driver_presence, driver_availability_admin, driver_availability, commuter_availability, dashboard_trips, driver_applications_admin, vehicle_registrations_admin
 from app.websocket import ws_router
 from app.core.exceptions import register_exception_handlers
 from app.core.driver_registration_rate_limit import DriverRegistrationRateLimitMiddleware
@@ -65,6 +65,7 @@ def health_check():
 app.include_router(auth.router, prefix="/auth", tags=["auth"])
 app.include_router(accounts.router, prefix="/accounts", tags=["accounts"])
 app.include_router(vehicles.router, prefix="/vehicles", tags=["vehicles"])
+app.include_router(vehicle_registrations_admin.router, prefix="/vehicles/admin/registrations", tags=["admin vehicle registrations"])
 app.include_router(trips.router, prefix="/trips", tags=["trips"])
 app.include_router(gps.router, prefix="/gps", tags=["gps"])
 app.include_router(eta.router, prefix="/eta", tags=["eta"])
