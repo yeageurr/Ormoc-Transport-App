@@ -65,6 +65,10 @@ class User(Base):
     """Return this driver's borrowed assignment first, or an unborrowed owned vehicle."""
     if self.borrower_assignments:
       return self.borrower_assignments[0].vehicle
-    if self.vehicle is not None and not self.vehicle.borrower_assignments:
+    if (
+      self.vehicle is not None
+      and self.vehicle.verification_status == "verified"
+      and not self.vehicle.borrower_assignments
+    ):
       return self.vehicle
     return None

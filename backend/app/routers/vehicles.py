@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, or_
 
@@ -8,10 +8,116 @@ from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
 from app.schemas.vehicle import VehicleResponse, VehicleAdminResponse
 from app.schemas.user import UserResponse
-from app.core.permissions import require_role, require_approved_driver
+from app.core.permissions import (
+  require_role,
+  require_approved_driver,
+  require_admin_or_approved_driver,
+)
 from app.enums import AccountRole, AccountStatus, VehicleActivityStatus
+from app.schemas.vehicle_registration import (
+  VehicleRegistrationDocumentResponse,
+  VehicleRegistrationResponse,
+  VehicleRegistrationStatusResponse,
+)
+from app.services import vehicle_document_storage
+from app.services.vehicle_registration import (
+  SIGNED_DOCUMENT_EXPIRES_SECONDS,
+  get_my_vehicle_registration,
+  get_registration_document_path,
+  is_vehicle_owner,
+  register_vehicle_for_driver,
+  resubmit_vehicle_registration,
+)
 
 router = APIRouter()
+
+
+@router.post("/mine", response_model=VehicleRegistrationResponse, status_code=status.HTTP_201_CREATED)
+def register_my_vehicle(
+  plate_number: str = Form(...),
+  body_number: str = Form(...),
+  body_color: str = Form(...),
+  vehicle_type: str = Form(...),
+  registry_expiration: str = Form(...),
+  document: UploadFile = File(...),
+  db: Session = Depends(get_db),
+  driver_account: Account = Depends(require_approved_driver),
+):
+  return register_vehicle_for_driver(
+    db,
+    driver_account,
+    plate_number=plate_number,
+    body_number=body_number,
+    body_color=body_color,
+    vehicle_type=vehicle_type,
+    registry_expiration=registry_expiration,
+    document=document,
+  )
+
+
+@router.get("/mine/registration", response_model=VehicleRegistrationStatusResponse)
+def get_my_registration(
+  db: Session = Depends(get_db),
+  driver_account: Account = Depends(require_approved_driver),
+):
+  return get_my_vehicle_registration(db, driver_account)
+
+
+@router.post("/mine/resubmit", response_model=VehicleRegistrationResponse)
+def resubmit_my_vehicle_registration(
+  plate_number: str | None = Form(default=None),
+  body_number: str | None = Form(default=None),
+  body_color: str | None = Form(default=None),
+  vehicle_type: str | None = Form(default=None),
+  registry_expiration: str | None = Form(default=None),
+  document: UploadFile | None = File(default=None),
+  db: Session = Depends(get_db),
+  driver_account: Account = Depends(require_approved_driver),
+):
+  return resubmit_vehicle_registration(
+    db,
+    driver_account,
+    plate_number=plate_number,
+    body_number=body_number,
+    body_color=body_color,
+    vehicle_type=vehicle_type,
+    registry_expiration=registry_expiration,
+    document=document,
+  )
+
+
+@router.get(
+  "/{vehicle_id}/registration-document",
+  response_model=VehicleRegistrationDocumentResponse,
+)
+def get_vehicle_registration_document(
+  vehicle_id: int,
+  response: Response,
+  db: Session = Depends(get_db),
+  account: Account = Depends(require_admin_or_approved_driver),
+):
+  if account.role != AccountRole.ADMIN and not is_vehicle_owner(
+    db, vehicle_id, account.account_id
+  ):
+    raise HTTPException(
+      status_code=404,
+      detail="Vehicle registration document not found.",
+    )
+  object_path = get_registration_document_path(db, vehicle_id)
+  try:
+    signed_url = vehicle_document_storage.create_signed_url(
+      object_path, expires_in=SIGNED_DOCUMENT_EXPIRES_SECONDS
+    )
+  except vehicle_document_storage.StorageError:
+    raise HTTPException(
+      status_code=503,
+      detail="Document storage is unavailable.",
+    ) from None
+  response.headers["Cache-Control"] = "no-store"
+  return VehicleRegistrationDocumentResponse(
+    url=signed_url,
+    expires_in=SIGNED_DOCUMENT_EXPIRES_SECONDS,
+  )
 
 
 def _driver_assignment_summary(driver: User | None):
