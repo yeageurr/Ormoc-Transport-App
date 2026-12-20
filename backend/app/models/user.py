@@ -10,6 +10,7 @@ if TYPE_CHECKING:
   from app.models.vehicle import Vehicle
   from app.models.vehicle import VehicleBorrowerAssignment
   from app.models.trip import Trip
+  from app.models.vehicle_borrow_request import VehicleBorrowRequest
 
 
 class User(Base):
@@ -53,6 +54,9 @@ class User(Base):
   )
   borrower_assignments: Mapped[list["VehicleBorrowerAssignment"]] = relationship(
     back_populates="borrower", cascade="all"
+  )
+  vehicle_borrow_requests: Mapped[list["VehicleBorrowRequest"]] = relationship(
+    back_populates="borrower", cascade="all, delete-orphan"
   )
   direct_trips: Mapped[list["Trip"]] = relationship(back_populates="driver", foreign_keys="Trip.driver_id")
 

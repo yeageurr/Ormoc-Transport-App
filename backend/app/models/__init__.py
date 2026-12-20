@@ -1,6 +1,7 @@
 from app.models.account import Account
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
+from app.models.vehicle_borrow_request import VehicleBorrowRequest
 from app.models.terminal import Terminal
 from app.models.destinations import Destination
 from app.models.route import Route
@@ -26,6 +27,7 @@ __all__ = [
   "User",
   "Vehicle",
   "VehicleBorrowerAssignment",
+  "VehicleBorrowRequest",
   "Terminal",
   "Destination",
   "Route",

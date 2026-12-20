@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Text, Boolean, DateTime, Enum, ForeignKey, func
+from sqlalchemy import Text, Boolean, DateTime, Enum, ForeignKey, func, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from typing import TYPE_CHECKING
 
@@ -22,6 +22,8 @@ class Notification(Base):
   message: Mapped[str | None] = mapped_column(Text)
   is_read: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
   created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+  reference_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+  reference_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
   recipient: Mapped["Account"] = relationship(back_populates="notifications")
