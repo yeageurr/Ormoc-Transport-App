@@ -20,15 +20,13 @@ from app.models.vehicle import Vehicle
 from app.models.passenger_queue_entry import PassengerQueueEntry
 from app.models.trip_pause_event import TripPauseEvent
 from app.models.user import User
+from app.schemas.validators import mask_license_number, philippine_date_from_stored_datetime
 from app.services.geofence_service import is_inside_geofence
 from app.services.eta_service import calculate_eta, latest_fresh_prediction
 from app.websocket.connection_manager import manager
 
 router = APIRouter()
 PH = ZoneInfo("Asia/Manila")
-LICENSE_VISIBLE_PREFIX = 3
-LICENSE_VISIBLE_SUFFIX = 3
-LICENSE_MIN_PARTIAL_LENGTH = LICENSE_VISIBLE_PREFIX + LICENSE_VISIBLE_SUFFIX + 4
 
 
 def _active_passenger_count(db: Session, route_id: int, now: datetime) -> int:
@@ -163,16 +161,7 @@ def _format_driver_name(first_name: str, last_name: str) -> str:
 
 
 def _mask_license_number(license_number: str | None) -> str:
-  if license_number is None:
-    return ""
-  if len(license_number) < LICENSE_MIN_PARTIAL_LENGTH:
-    return "•" * len(license_number)
-  hidden_length = len(license_number) - LICENSE_VISIBLE_PREFIX - LICENSE_VISIBLE_SUFFIX
-  return (
-    license_number[:LICENSE_VISIBLE_PREFIX]
-    + "•" * hidden_length
-    + license_number[-LICENSE_VISIBLE_SUFFIX:]
-  )
+  return mask_license_number(license_number)
 
 
 def _license_status(license_expiry: date, today: date) -> str:
@@ -180,9 +169,9 @@ def _license_status(license_expiry: date, today: date) -> str:
 
 
 def _license_expiry_date_in_ph(license_expiry: datetime) -> date:
-  if license_expiry.tzinfo is None:
-    license_expiry = license_expiry.replace(tzinfo=timezone.utc)
-  return license_expiry.astimezone(PH).date()
+  result = philippine_date_from_stored_datetime(license_expiry)
+  assert result is not None
+  return result
 
 
 @router.get("/routes", response_model=list[CommuterRouteResponse])

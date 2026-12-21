@@ -621,6 +621,10 @@ APPROVED_DRIVER_ROUTE_EXPECTATIONS = {
   ("PUT", "/borrowing/vehicles/mine/listing"),
   ("DELETE", "/borrowing/vehicles/mine/listing"),
   ("GET", "/borrowing/pool"),
+  ("POST", "/borrowing/requests"),
+  ("POST", "/borrowing/requests/{request_id}/cancel"),
+  ("GET", "/borrowing/requests/mine"),
+  ("GET", "/borrowing/requests/incoming"),
 }
 
 

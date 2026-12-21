@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo
 
 
 PH_TIMEZONE = ZoneInfo("Asia/Manila")
+LICENSE_VISIBLE_PREFIX = 3
+LICENSE_VISIBLE_SUFFIX = 3
+LICENSE_MIN_PARTIAL_LENGTH = LICENSE_VISIBLE_PREFIX + LICENSE_VISIBLE_SUFFIX + 4
 
 
 def normalize_philippine_datetime(value: datetime) -> datetime:
@@ -24,6 +27,20 @@ def philippine_date_from_stored_datetime(value: datetime | None) -> date | None:
   if value.tzinfo is None:
     value = value.replace(tzinfo=timezone.utc)
   return value.astimezone(PH_TIMEZONE).date()
+
+
+def mask_license_number(license_number: str | None) -> str:
+  """Mask a license while retaining its ends only when four chars stay hidden."""
+  if license_number is None:
+    return ""
+  if len(license_number) < LICENSE_MIN_PARTIAL_LENGTH:
+    return "•" * len(license_number)
+  hidden_length = len(license_number) - LICENSE_VISIBLE_PREFIX - LICENSE_VISIBLE_SUFFIX
+  return (
+    license_number[:LICENSE_VISIBLE_PREFIX]
+    + "•" * hidden_length
+    + license_number[-LICENSE_VISIBLE_SUFFIX:]
+  )
 
 
 def validate_contact_number(value: str | None) -> str | None:

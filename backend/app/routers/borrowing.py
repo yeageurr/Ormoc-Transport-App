@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.permissions import get_driver_profile, require_approved_driver
@@ -10,6 +10,20 @@ from app.schemas.vehicle_borrowing import (
   VehicleListingRequest,
   VehicleListingResponse,
   VehiclePoolResponse,
+)
+from app.schemas.borrow_request import (
+  BorrowRequestCreate,
+  BorrowRequestCreated,
+  BorrowRequestCancelled,
+  BorrowRequestMineResponse,
+  BorrowRequestStatusFilter,
+  IncomingBorrowRequestResponse,
+)
+from app.services.borrow_requests import (
+  cancel_borrow_request,
+  create_borrow_request,
+  list_incoming_borrow_requests,
+  list_my_borrow_requests,
 )
 from app.services.vehicle_borrowing import (
   list_owned_vehicle,
@@ -53,6 +67,63 @@ def get_vehicle_pool(
   return list_vehicle_pool(
     db,
     caller_user_id=driver.user_id,
+    page=page,
+    limit=limit,
+  )
+
+
+@router.post(
+  "/requests",
+  response_model=BorrowRequestCreated,
+  status_code=status.HTTP_201_CREATED,
+)
+def create_my_borrow_request(
+  payload: BorrowRequestCreate,
+  db: Session = Depends(get_db),
+  borrower_account: Account = Depends(require_approved_driver),
+):
+  return create_borrow_request(db, borrower_account, vehicle_id=payload.vehicle_id)
+
+
+@router.post(
+  "/requests/{request_id}/cancel",
+  response_model=BorrowRequestCancelled,
+)
+def cancel_my_borrow_request(
+  request_id: int = Path(ge=1),
+  db: Session = Depends(get_db),
+  borrower_account: Account = Depends(require_approved_driver),
+):
+  return cancel_borrow_request(db, borrower_account, request_id=request_id)
+
+
+@router.get("/requests/mine", response_model=BorrowRequestMineResponse)
+def get_my_borrow_requests(
+  page: int = Query(default=1, ge=1),
+  limit: int = Query(default=50, ge=1, le=200),
+  db: Session = Depends(get_db),
+  borrower_account: Account = Depends(require_approved_driver),
+):
+  return list_my_borrow_requests(
+    db,
+    borrower_account,
+    page=page,
+    limit=limit,
+  )
+
+
+@router.get("/requests/incoming", response_model=IncomingBorrowRequestResponse)
+def get_incoming_borrow_requests(
+  request_status: BorrowRequestStatusFilter = Query(default="pending", alias="status"),
+  page: int = Query(default=1, ge=1),
+  limit: int = Query(default=50, ge=1, le=200),
+  db: Session = Depends(get_db),
+  owner_account: Account = Depends(require_approved_driver),
+):
+  return list_incoming_borrow_requests(
+    db,
+    owner_account,
+    request_status=request_status,
     page=page,
     limit=limit,
   )
