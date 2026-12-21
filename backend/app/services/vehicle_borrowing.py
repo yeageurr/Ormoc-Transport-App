@@ -34,6 +34,7 @@ def _owned_vehicle_for_update(db: Session, owner_user_id: int) -> Vehicle:
   vehicle = (
     db.query(Vehicle)
     .filter(Vehicle.owner_id == owner_user_id)
+    .populate_existing()
     .with_for_update()
     .first()
   )

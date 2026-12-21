@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 BorrowRequestStatusFilter = Literal["pending", "approved", "rejected", "cancelled", "all"]
@@ -9,6 +9,24 @@ BorrowRequestStatusFilter = Literal["pending", "approved", "rejected", "cancelle
 
 class BorrowRequestCreate(BaseModel):
   vehicle_id: int = Field(gt=0)
+
+
+class BorrowRequestDecision(BaseModel):
+  owner_message: str | None = Field(default=None, min_length=1, max_length=255)
+
+  @field_validator("owner_message", mode="before")
+  @classmethod
+  def trim_owner_message(cls, value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+class BorrowRequestReject(BaseModel):
+  owner_message: str = Field(min_length=1, max_length=255)
+
+  @field_validator("owner_message", mode="before")
+  @classmethod
+  def trim_owner_message(cls, value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
 
 
 class BorrowRequestCreated(BaseModel):
@@ -19,6 +37,12 @@ class BorrowRequestCreated(BaseModel):
 
 
 class BorrowRequestCancelled(BaseModel):
+  request_id: int
+  status: str
+  decided_at: datetime
+
+
+class BorrowRequestDecisionResponse(BaseModel):
   request_id: int
   status: str
   decided_at: datetime

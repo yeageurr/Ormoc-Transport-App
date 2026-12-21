@@ -70,6 +70,10 @@ class FakeQuery:
     self.db.vehicle_lock_requested = True
     return self
 
+  def populate_existing(self):
+    self.db.populate_existing_requested = True
+    return self
+
   def first(self):
     if self.target is User:
       return self.db.user
@@ -120,6 +124,7 @@ class FakeDB:
     self.commit_count = 0
     self.rollback_count = 0
     self.vehicle_lock_requested = False
+    self.populate_existing_requested = False
     self.fail_add = False
     self.fail_commit = False
     self._initial_vehicle_values = [
@@ -177,6 +182,7 @@ def test_put_listing_sets_trimmed_location_and_writes_one_numeric_id_audit():
   result = list_owned_vehicle(db, ACCOUNT, pickup_location="  Ormoc terminal  ")
 
   assert db.vehicle_lock_requested
+  assert db.populate_existing_requested
   assert result.model_dump() == {
     "vehicle_id": 71,
     "is_listed_for_borrow": True,

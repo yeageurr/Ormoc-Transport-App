@@ -1,4 +1,4 @@
-from sqlalchemy import func, select, update
+from sqlalchemy import exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
@@ -13,6 +13,7 @@ from app.schemas.borrow_request import (
   BorrowRequestBorrower,
   BorrowRequestCancelled,
   BorrowRequestCreated,
+  BorrowRequestDecisionResponse,
   BorrowRequestMineItem,
   BorrowRequestMineResponse,
   BorrowRequestOwner,
@@ -30,14 +31,168 @@ BORROW_VEHICLE_UNAVAILABLE = "Vehicle is not available for borrowing."
 BORROWER_OWNS_VEHICLE = "A driver who owns a vehicle cannot request to borrow one."
 BORROWER_HAS_ASSIGNMENT = "You already have an assigned vehicle."
 BORROWER_HAS_PENDING_REQUEST = "You already have a pending borrow request."
+BORROW_REQUEST_NOT_OWNED = "Borrow request not found."
+BORROW_REQUEST_NOT_PENDING = "Only pending borrow requests can be reviewed."
+BORROW_VEHICLE_REVIEW_UNAVAILABLE = "Vehicle is no longer available for borrowing."
+BORROWER_NOT_ELIGIBLE = "The borrower is no longer eligible to borrow a vehicle."
+BORROW_AUTO_REJECT_MESSAGE = "Another request was approved for this vehicle."
 
 
 def _vehicle_lock_statement(vehicle_id: int):
-  return select(Vehicle).where(Vehicle.vehicle_id == vehicle_id).with_for_update()
+  return (
+    select(Vehicle)
+    .where(Vehicle.vehicle_id == vehicle_id)
+    .with_for_update()
+    .execution_options(populate_existing=True)
+  )
 
 
 def _borrower_lock_statement(account_id: int):
-  return select(User).where(User.account_id == account_id).with_for_update()
+  return (
+    select(User)
+    .where(User.account_id == account_id)
+    .with_for_update()
+    .execution_options(populate_existing=True)
+  )
+
+
+def _borrower_user_lock_statement(user_id: int):
+  return (
+    select(User)
+    .where(User.user_id == user_id)
+    .with_for_update()
+    .execution_options(populate_existing=True)
+  )
+
+
+def _vehicle_review_lock_statement(vehicle_id: int):
+  return (
+    select(Vehicle)
+    .where(Vehicle.vehicle_id == vehicle_id)
+    .with_for_update()
+    .execution_options(populate_existing=True)
+  )
+
+
+def _build_borrow_request_claim_statement(
+  request_id: int,
+  *,
+  decision: str,
+  owner_message: str | None,
+):
+  return (
+    update(VehicleBorrowRequest)
+    .where(
+      VehicleBorrowRequest.request_id == request_id,
+      VehicleBorrowRequest.status == "pending",
+    )
+    .values(
+      status=decision,
+      owner_message=owner_message,
+      decided_at=func.now(),
+    )
+    .returning(VehicleBorrowRequest.request_id, VehicleBorrowRequest.decided_at)
+  )
+
+
+def _build_auto_reject_requests_statement(vehicle_id: int, approved_request_id: int):
+  return (
+    update(VehicleBorrowRequest)
+    .where(
+      VehicleBorrowRequest.vehicle_id == vehicle_id,
+      VehicleBorrowRequest.request_id != approved_request_id,
+      VehicleBorrowRequest.status == "pending",
+    )
+    .values(
+      status="rejected",
+      owner_message=BORROW_AUTO_REJECT_MESSAGE,
+      decided_at=func.now(),
+    )
+    .returning(VehicleBorrowRequest.request_id)
+  )
+
+
+def _owner_account_status_statement(owner_user_id: int):
+  return (
+    select(Account.status)
+    .select_from(User)
+    .join(Account, User.account_id == Account.account_id)
+    .where(User.user_id == owner_user_id)
+  )
+
+
+def _borrower_account_status_statement(account_id: int):
+  return select(Account.status).where(Account.account_id == account_id)
+
+
+def _has_borrower_owned_vehicle_statement(user_id: int):
+  return select(exists(select(Vehicle.vehicle_id).where(Vehicle.owner_id == user_id)))
+
+
+def _has_borrower_assignment_statement(user_id: int):
+  return select(
+    exists(
+      select(VehicleBorrowerAssignment.vehicle_id).where(
+        VehicleBorrowerAssignment.borrower_id == user_id
+      )
+    )
+  )
+
+
+def _has_vehicle_assignment_statement(vehicle_id: int):
+  return select(
+    exists(
+      select(VehicleBorrowerAssignment.vehicle_id).where(
+        VehicleBorrowerAssignment.vehicle_id == vehicle_id
+      )
+    )
+  )
+
+
+def _has_incomplete_vehicle_trip_statement(vehicle_id: int):
+  from app.models.trip import Trip
+
+  return select(exists(select(Trip.trip_id).where(
+    Trip.vehicle_id == vehicle_id,
+    Trip.is_complete.is_(False),
+  )))
+
+
+def _borrow_review_audit(
+  *, account_id: int, vehicle_id: int, request_id: int, details: str
+) -> AuditLog:
+  return _borrow_request_audit(
+    account_id=account_id,
+    vehicle_id=vehicle_id,
+    request_id=request_id,
+    action=AuditAction.UPDATE,
+    details=details,
+  )
+
+
+def _find_owned_request(db: Session, owner_user_id: int, request_id: int):
+  return (
+    db.query(VehicleBorrowRequest)
+    .populate_existing()
+    .join(Vehicle, Vehicle.vehicle_id == VehicleBorrowRequest.vehicle_id)
+    .filter(
+      VehicleBorrowRequest.request_id == request_id,
+      Vehicle.owner_id == owner_user_id,
+    )
+    .first()
+  )
+
+
+def _lock_review_vehicle(db: Session, vehicle_id: int):
+  vehicle = db.execute(_vehicle_review_lock_statement(vehicle_id)).scalars().first()
+  if vehicle is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+  return vehicle
+
+
+def _lock_review_borrower(db: Session, borrower_id: int):
+  borrower = db.execute(_borrower_user_lock_statement(borrower_id)).scalars().first()
+  return borrower
 
 
 def _cancel_borrow_request_statement(request_id: int, borrower_id: int):
@@ -239,6 +394,179 @@ def cancel_borrow_request(
   return BorrowRequestCancelled(
     request_id=request_id,
     status="cancelled",
+    decided_at=decided_at,
+  )
+
+
+def _review_request_context(db: Session, owner_account: Account, request_id: int):
+  owner = db.query(User).filter(User.account_id == owner_account.account_id).first()
+  if owner is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+  request = _find_owned_request(db, owner.user_id, request_id)
+  if request is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+  return owner, request
+
+
+def approve_borrow_request(
+  db: Session,
+  owner_account: Account,
+  *,
+  request_id: int,
+  owner_message: str | None,
+) -> BorrowRequestDecisionResponse:
+  owner, initial_request = _review_request_context(db, owner_account, request_id)
+  vehicle = _lock_review_vehicle(db, initial_request.vehicle_id)
+  borrower = _lock_review_borrower(db, initial_request.borrower_id)
+  try:
+    request = _find_owned_request(db, owner.user_id, request_id)
+    if request is None:
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+    if request.status != "pending":
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING)
+    if vehicle.owner_id != owner.user_id or not vehicle.is_listed_for_borrow or vehicle.verification_status != "verified":
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_VEHICLE_REVIEW_UNAVAILABLE)
+    owner_account_status = db.execute(_owner_account_status_statement(owner.user_id)).scalar_one_or_none()
+    has_vehicle_assignment = db.execute(
+      _has_vehicle_assignment_statement(vehicle.vehicle_id)
+    ).scalar_one()
+    has_incomplete_trip = db.execute(
+      _has_incomplete_vehicle_trip_statement(vehicle.vehicle_id)
+    ).scalar_one()
+    if (
+      owner_account_status != AccountStatus.ACTIVE
+      or has_vehicle_assignment
+      or has_incomplete_trip
+    ):
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_VEHICLE_REVIEW_UNAVAILABLE)
+    if borrower is None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROWER_NOT_ELIGIBLE)
+    borrower_account_status = db.execute(
+      _borrower_account_status_statement(borrower.account_id)
+    ).scalar_one_or_none()
+    has_owned_vehicle = db.execute(
+      _has_borrower_owned_vehicle_statement(borrower.user_id)
+    ).scalar_one()
+    has_borrower_assignment = db.execute(
+      _has_borrower_assignment_statement(borrower.user_id)
+    ).scalar_one()
+    if (
+      borrower_account_status != AccountStatus.ACTIVE
+      or borrower.application_status != "approved"
+      or has_owned_vehicle
+      or has_borrower_assignment
+    ):
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROWER_NOT_ELIGIBLE)
+
+    claim = db.execute(
+      _build_borrow_request_claim_statement(
+        request_id,
+        decision="approved",
+        owner_message=owner_message,
+      )
+    ).first()
+    if claim is None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING)
+    decided_at = claim.decided_at
+
+    auto_rejected_ids = list(
+      db.execute(_build_auto_reject_requests_statement(vehicle.vehicle_id, request_id))
+      .scalars()
+      .all()
+    )
+    db.add(
+      VehicleBorrowerAssignment(
+        vehicle_id=vehicle.vehicle_id,
+        borrower_id=borrower.user_id,
+        request_id=request_id,
+      )
+    )
+    vehicle.is_listed_for_borrow = False
+    db.add(
+      _borrow_review_audit(
+        account_id=owner_account.account_id,
+        vehicle_id=vehicle.vehicle_id,
+        request_id=request_id,
+        details="Borrow request approved",
+      )
+    )
+    for rejected_id in auto_rejected_ids:
+      db.add(
+        _borrow_review_audit(
+          account_id=owner_account.account_id,
+          vehicle_id=vehicle.vehicle_id,
+          request_id=rejected_id,
+          details="Borrow request auto-rejected after another request was approved",
+        )
+      )
+    db.flush()
+    db.commit()
+  except HTTPException:
+    db.rollback()
+    raise
+  except IntegrityError as exc:
+    db.rollback()
+    raise HTTPException(
+      status_code=status.HTTP_409_CONFLICT,
+      detail="The borrow request could not be approved because the vehicle or borrower is no longer available.",
+    ) from exc
+  except Exception:
+    db.rollback()
+    raise
+
+  return BorrowRequestDecisionResponse(
+    request_id=request_id,
+    status="approved",
+    decided_at=decided_at,
+  )
+
+
+def reject_borrow_request(
+  db: Session,
+  owner_account: Account,
+  *,
+  request_id: int,
+  owner_message: str,
+) -> BorrowRequestDecisionResponse:
+  owner, initial_request = _review_request_context(db, owner_account, request_id)
+  vehicle = _lock_review_vehicle(db, initial_request.vehicle_id)
+  try:
+    request = _find_owned_request(db, owner.user_id, request_id)
+    if request is None:
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+    if vehicle.owner_id != owner.user_id:
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+    claim = db.execute(
+      _build_borrow_request_claim_statement(
+        request_id,
+        decision="rejected",
+        owner_message=owner_message,
+      )
+    ).first()
+    if claim is None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING)
+    decided_at = claim.decided_at
+    db.add(
+      _borrow_review_audit(
+        account_id=owner_account.account_id,
+        vehicle_id=vehicle.vehicle_id,
+        request_id=request_id,
+        details="Borrow request rejected",
+      )
+    )
+    db.commit()
+  except HTTPException:
+    db.rollback()
+    raise
+  except IntegrityError as exc:
+    db.rollback()
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING) from exc
+  except Exception:
+    db.rollback()
+    raise
+  return BorrowRequestDecisionResponse(
+    request_id=request_id,
+    status="rejected",
     decided_at=decided_at,
   )
 

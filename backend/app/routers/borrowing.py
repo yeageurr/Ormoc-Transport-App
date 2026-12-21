@@ -17,6 +17,9 @@ from app.schemas.borrow_request import (
   BorrowRequestCancelled,
   BorrowRequestMineResponse,
   BorrowRequestStatusFilter,
+  BorrowRequestDecision,
+  BorrowRequestDecisionResponse,
+  BorrowRequestReject,
   IncomingBorrowRequestResponse,
 )
 from app.services.borrow_requests import (
@@ -24,6 +27,8 @@ from app.services.borrow_requests import (
   create_borrow_request,
   list_incoming_borrow_requests,
   list_my_borrow_requests,
+  approve_borrow_request,
+  reject_borrow_request,
 )
 from app.services.vehicle_borrowing import (
   list_owned_vehicle,
@@ -126,4 +131,40 @@ def get_incoming_borrow_requests(
     request_status=request_status,
     page=page,
     limit=limit,
+  )
+
+
+@router.post(
+  "/requests/{request_id}/approve",
+  response_model=BorrowRequestDecisionResponse,
+)
+def approve_my_incoming_borrow_request(
+  request_id: int = Path(ge=1),
+  payload: BorrowRequestDecision | None = None,
+  db: Session = Depends(get_db),
+  owner_account: Account = Depends(require_approved_driver),
+):
+  return approve_borrow_request(
+    db,
+    owner_account,
+    request_id=request_id,
+    owner_message=payload.owner_message if payload is not None else None,
+  )
+
+
+@router.post(
+  "/requests/{request_id}/reject",
+  response_model=BorrowRequestDecisionResponse,
+)
+def reject_my_incoming_borrow_request(
+  payload: BorrowRequestReject,
+  request_id: int = Path(ge=1),
+  db: Session = Depends(get_db),
+  owner_account: Account = Depends(require_approved_driver),
+):
+  return reject_borrow_request(
+    db,
+    owner_account,
+    request_id=request_id,
+    owner_message=payload.owner_message,
   )
