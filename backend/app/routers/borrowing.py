@@ -20,6 +20,9 @@ from app.schemas.borrow_request import (
   BorrowRequestDecision,
   BorrowRequestDecisionResponse,
   BorrowRequestReject,
+  BorrowRequestReturnConfirmed,
+  BorrowRequestReturnResponse,
+  BorrowRequestConfirmReturnResponse,
   IncomingBorrowRequestResponse,
 )
 from app.services.borrow_requests import (
@@ -29,6 +32,8 @@ from app.services.borrow_requests import (
   list_my_borrow_requests,
   approve_borrow_request,
   reject_borrow_request,
+  request_borrow_return,
+  confirm_borrow_return,
 )
 from app.services.vehicle_borrowing import (
   list_owned_vehicle,
@@ -167,4 +172,34 @@ def reject_my_incoming_borrow_request(
     owner_account,
     request_id=request_id,
     owner_message=payload.owner_message,
+  )
+
+
+@router.post(
+  "/requests/{request_id}/return",
+  response_model=BorrowRequestReturnResponse,
+)
+def return_my_borrowed_vehicle(
+  request_id: int = Path(ge=1),
+  db: Session = Depends(get_db),
+  borrower_account: Account = Depends(require_approved_driver),
+):
+  return request_borrow_return(db, borrower_account, request_id=request_id)
+
+
+@router.post(
+  "/requests/{request_id}/confirm-return",
+  response_model=BorrowRequestConfirmReturnResponse,
+)
+def confirm_my_borrowed_vehicle_return(
+  request_id: int = Path(ge=1),
+  payload: BorrowRequestReturnConfirmed | None = None,
+  db: Session = Depends(get_db),
+  owner_account: Account = Depends(require_approved_driver),
+):
+  return confirm_borrow_return(
+    db,
+    owner_account,
+    request_id=request_id,
+    note=payload.note if payload is not None else None,
   )

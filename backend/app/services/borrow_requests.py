@@ -1,9 +1,9 @@
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 
-from app.enums import AccountStatus, AuditAction
+from app.enums import AccountStatus, AuditAction, VehicleActivityStatus
 from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.user import User
@@ -14,6 +14,8 @@ from app.schemas.borrow_request import (
   BorrowRequestCancelled,
   BorrowRequestCreated,
   BorrowRequestDecisionResponse,
+  BorrowRequestReturnResponse,
+  BorrowRequestConfirmReturnResponse,
   BorrowRequestMineItem,
   BorrowRequestMineResponse,
   BorrowRequestOwner,
@@ -36,6 +38,12 @@ BORROW_REQUEST_NOT_PENDING = "Only pending borrow requests can be reviewed."
 BORROW_VEHICLE_REVIEW_UNAVAILABLE = "Vehicle is no longer available for borrowing."
 BORROWER_NOT_ELIGIBLE = "The borrower is no longer eligible to borrow a vehicle."
 BORROW_AUTO_REJECT_MESSAGE = "Another request was approved for this vehicle."
+BORROW_RETURN_NOT_APPROVED = "Only approved borrow requests can be returned."
+BORROW_RETURN_ALREADY_REQUESTED = "A return has already been requested for this borrow request."
+BORROW_RETURN_ASSIGNMENT_MISSING = "The vehicle assignment is no longer available."
+BORROW_RETURN_VEHICLE_BUSY = "The vehicle cannot be returned while it has an incomplete trip or is active."
+BORROW_CONFIRM_RETURN_NOT_REQUESTED = "The borrower has not requested a return for this borrow request."
+BORROW_CONFIRM_RETURN_ASSIGNMENT_MISSING = "The vehicle assignment is no longer available."
 
 
 def _vehicle_lock_statement(vehicle_id: int):
@@ -205,6 +213,72 @@ def _cancel_borrow_request_statement(request_id: int, borrower_id: int):
     )
     .values(status="cancelled", decided_at=func.now())
     .returning(VehicleBorrowRequest.request_id)
+  )
+
+
+def _build_return_request_claim_statement(request_id: int, borrower_id: int):
+  return (
+    update(VehicleBorrowRequest)
+    .where(
+      VehicleBorrowRequest.request_id == request_id,
+      VehicleBorrowRequest.borrower_id == borrower_id,
+      VehicleBorrowRequest.status == "approved",
+      VehicleBorrowRequest.return_requested_at.is_(None),
+    )
+    .values(return_requested_at=func.now())
+    .returning(VehicleBorrowRequest.request_id, VehicleBorrowRequest.return_requested_at)
+  )
+
+
+def _build_confirm_return_claim_statement(
+  request_id: int, vehicle_id: int, owner_id: int, *, return_note: str | None
+):
+  return (
+    update(VehicleBorrowRequest)
+    .where(
+      VehicleBorrowRequest.request_id == request_id,
+      VehicleBorrowRequest.vehicle_id == vehicle_id,
+      exists(
+        select(Vehicle.vehicle_id).where(
+          Vehicle.vehicle_id == vehicle_id,
+          Vehicle.owner_id == owner_id,
+        )
+      ),
+      VehicleBorrowRequest.status == "approved",
+      VehicleBorrowRequest.return_requested_at.is_not(None),
+    )
+    .values(status="ended", ended_at=func.now(), return_note=return_note)
+    .returning(VehicleBorrowRequest.request_id, VehicleBorrowRequest.ended_at)
+  )
+
+
+def _build_return_assignment_delete_statement(
+  vehicle_id: int, borrower_id: int, request_id: int
+):
+  return (
+    delete(VehicleBorrowerAssignment)
+    .where(
+      VehicleBorrowerAssignment.vehicle_id == vehicle_id,
+      VehicleBorrowerAssignment.borrower_id == borrower_id,
+      VehicleBorrowerAssignment.request_id == request_id,
+    )
+    .returning(
+      VehicleBorrowerAssignment.vehicle_id,
+      VehicleBorrowerAssignment.borrower_id,
+      VehicleBorrowerAssignment.request_id,
+    )
+  )
+
+
+def _has_return_assignment_statement(vehicle_id: int, borrower_id: int, request_id: int):
+  return select(
+    exists(
+      select(VehicleBorrowerAssignment.vehicle_id).where(
+        VehicleBorrowerAssignment.vehicle_id == vehicle_id,
+        VehicleBorrowerAssignment.borrower_id == borrower_id,
+        VehicleBorrowerAssignment.request_id == request_id,
+      )
+    )
   )
 
 
@@ -571,6 +645,184 @@ def reject_borrow_request(
   )
 
 
+def _lock_return_vehicle(db: Session, vehicle_id: int):
+  vehicle = db.execute(_vehicle_lock_statement(vehicle_id)).scalars().first()
+  if vehicle is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_FOUND)
+  return vehicle
+
+
+def _find_return_request(db: Session, request_id: int):
+  return (
+    db.query(VehicleBorrowRequest)
+    .populate_existing()
+    .filter(VehicleBorrowRequest.request_id == request_id)
+    .first()
+  )
+
+
+def _ensure_vehicle_not_in_use(db: Session, vehicle: Vehicle) -> None:
+  has_incomplete_trip = db.execute(
+    _has_incomplete_vehicle_trip_statement(vehicle.vehicle_id)
+  ).scalar_one()
+  if has_incomplete_trip or vehicle.activity_status in (
+    VehicleActivityStatus.ON_ROUTE,
+    VehicleActivityStatus.LOADING,
+  ):
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_RETURN_VEHICLE_BUSY)
+
+
+def request_borrow_return(
+  db: Session,
+  borrower_account: Account,
+  *,
+  request_id: int,
+) -> BorrowRequestReturnResponse:
+  borrower = db.query(User).filter(User.account_id == borrower_account.account_id).first()
+  if borrower is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_FOUND)
+  initial_request = _find_return_request(db, request_id)
+  if initial_request is None or initial_request.borrower_id != borrower.user_id:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_FOUND)
+
+  try:
+    vehicle = _lock_return_vehicle(db, initial_request.vehicle_id)
+    request = _find_return_request(db, request_id)
+    if request is None or request.borrower_id != borrower.user_id:
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_FOUND)
+    if request.status != "approved":
+      raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Only approved borrow requests can be returned (current status: {request.status}).",
+      )
+    if request.return_requested_at is not None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_RETURN_ALREADY_REQUESTED)
+    has_assignment = db.execute(
+      _has_return_assignment_statement(vehicle.vehicle_id, borrower.user_id, request_id)
+    ).scalar_one()
+    if not has_assignment:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_RETURN_ASSIGNMENT_MISSING)
+    _ensure_vehicle_not_in_use(db, vehicle)
+
+    claim = db.execute(
+      _build_return_request_claim_statement(request_id, borrower.user_id)
+    ).first()
+    if claim is None:
+      current = _find_return_request(db, request_id)
+      if current is None or current.borrower_id != borrower.user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_FOUND)
+      if current.status != "approved":
+        detail = f"Only approved borrow requests can be returned (current status: {current.status})."
+      else:
+        detail = BORROW_RETURN_ALREADY_REQUESTED
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    return_requested_at = claim.return_requested_at
+    db.add(
+      _borrow_request_audit(
+        account_id=borrower_account.account_id,
+        vehicle_id=vehicle.vehicle_id,
+        request_id=request_id,
+        action=AuditAction.UPDATE,
+        details="Borrower requested vehicle return",
+      )
+    )
+    db.commit()
+  except HTTPException:
+    db.rollback()
+    raise
+  except Exception:
+    db.rollback()
+    raise
+
+  return BorrowRequestReturnResponse(
+    request_id=request_id,
+    status="approved",
+    return_requested_at=return_requested_at,
+  )
+
+
+def confirm_borrow_return(
+  db: Session,
+  owner_account: Account,
+  *,
+  request_id: int,
+  note: str | None,
+) -> BorrowRequestConfirmReturnResponse:
+  initial_request = _find_return_request(db, request_id)
+  if initial_request is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+
+  try:
+    vehicle = _lock_return_vehicle(db, initial_request.vehicle_id)
+    request = _find_return_request(db, request_id)
+    owner_user_id = _owner_user_id(db, owner_account)
+    if request is None or vehicle.owner_id != owner_user_id:
+      raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+    if request.status != "approved":
+      raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"Only approved borrow requests can be confirmed (current status: {request.status}).",
+      )
+    if request.return_requested_at is None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_CONFIRM_RETURN_NOT_REQUESTED)
+    _ensure_vehicle_not_in_use(db, vehicle)
+
+    claim = db.execute(
+      _build_confirm_return_claim_statement(
+        request_id, vehicle.vehicle_id, owner_user_id, return_note=note
+      )
+    ).first()
+    if claim is None:
+      current = _find_return_request(db, request_id)
+      if current is None or vehicle.owner_id != owner_user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BORROW_REQUEST_NOT_OWNED)
+      if current.status != "approved":
+        detail = f"Only approved borrow requests can be confirmed (current status: {current.status})."
+      elif current.return_requested_at is None:
+        detail = BORROW_CONFIRM_RETURN_NOT_REQUESTED
+      else:
+        detail = "The borrow request return could not be confirmed. Please retry."
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    ended_at = claim.ended_at
+    deleted_assignment = db.execute(
+      _build_return_assignment_delete_statement(
+        vehicle.vehicle_id, request.borrower_id, request_id
+      )
+    ).first()
+    if deleted_assignment is None:
+      raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_CONFIRM_RETURN_ASSIGNMENT_MISSING)
+    db.add(
+      _borrow_request_audit(
+        account_id=owner_account.account_id,
+        vehicle_id=vehicle.vehicle_id,
+        request_id=request_id,
+        action=AuditAction.UPDATE,
+        details="Vehicle return confirmed",
+      )
+    )
+    db.commit()
+  except HTTPException:
+    db.rollback()
+    raise
+  except Exception:
+    db.rollback()
+    raise
+
+  return BorrowRequestConfirmReturnResponse(
+    request_id=request_id,
+    status="ended",
+    ended_at=ended_at,
+    return_note=note,
+  )
+
+
+def _owner_user_id(db: Session, owner_account: Account) -> int | None:
+  owner = db.query(User).filter(User.account_id == owner_account.account_id).first()
+  return owner.user_id if owner is not None else None
+
+
 def _build_mine_statements(borrower_id: int, *, page: int, limit: int):
   base = (
     select(VehicleBorrowRequest.request_id)
@@ -584,6 +836,9 @@ def _build_mine_statements(borrower_id: int, *, page: int, limit: int):
       VehicleBorrowRequest.created_at.label("created_at"),
       VehicleBorrowRequest.decided_at.label("decided_at"),
       VehicleBorrowRequest.owner_message.label("owner_message"),
+      VehicleBorrowRequest.return_requested_at.label("return_requested_at"),
+      VehicleBorrowRequest.ended_at.label("ended_at"),
+      VehicleBorrowRequest.return_note.label("return_note"),
       Vehicle.vehicle_id.label("vehicle_id"),
       Vehicle.plate_number.label("plate_number"),
       Vehicle.body_color.label("body_color"),
@@ -638,6 +893,9 @@ def list_my_borrow_requests(
         created_at=row["created_at"],
         decided_at=row["decided_at"],
         owner_message=row["owner_message"],
+        return_requested_at=row.get("return_requested_at"),
+        ended_at=row.get("ended_at"),
+        return_note=row.get("return_note"),
         vehicle=BorrowRequestVehicle(
           vehicle_id=row["vehicle_id"],
           plate_number=row["plate_number"],
@@ -673,6 +931,9 @@ def _build_incoming_statements(
       VehicleBorrowRequest.created_at.label("created_at"),
       VehicleBorrowRequest.decided_at.label("decided_at"),
       VehicleBorrowRequest.owner_message.label("owner_message"),
+      VehicleBorrowRequest.return_requested_at.label("return_requested_at"),
+      VehicleBorrowRequest.ended_at.label("ended_at"),
+      VehicleBorrowRequest.return_note.label("return_note"),
       User.first_name.label("borrower_first_name"),
       User.last_name.label("borrower_last_name"),
       User.contact_number.label("borrower_contact_number"),
@@ -735,6 +996,9 @@ def list_incoming_borrow_requests(
         created_at=row["created_at"],
         decided_at=row["decided_at"],
         owner_message=row["owner_message"],
+        return_requested_at=row.get("return_requested_at"),
+        ended_at=row.get("ended_at"),
+        return_note=row.get("return_note"),
         borrower=borrower,
       )
     )

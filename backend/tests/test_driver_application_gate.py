@@ -627,6 +627,8 @@ APPROVED_DRIVER_ROUTE_EXPECTATIONS = {
   ("GET", "/borrowing/requests/incoming"),
   ("POST", "/borrowing/requests/{request_id}/approve"),
   ("POST", "/borrowing/requests/{request_id}/reject"),
+  ("POST", "/borrowing/requests/{request_id}/return"),
+  ("POST", "/borrowing/requests/{request_id}/confirm-return"),
 }
 
 

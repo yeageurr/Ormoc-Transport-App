@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 
-BorrowRequestStatusFilter = Literal["pending", "approved", "rejected", "cancelled", "all"]
+BorrowRequestStatusFilter = Literal["pending", "approved", "rejected", "cancelled", "ended", "all"]
 
 
 class BorrowRequestCreate(BaseModel):
@@ -29,6 +29,15 @@ class BorrowRequestReject(BaseModel):
     return value.strip() if isinstance(value, str) else value
 
 
+class BorrowRequestReturnConfirmed(BaseModel):
+  note: str | None = Field(default=None, min_length=1, max_length=255)
+
+  @field_validator("note", mode="before")
+  @classmethod
+  def trim_note(cls, value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
 class BorrowRequestCreated(BaseModel):
   request_id: int
   vehicle_id: int
@@ -46,6 +55,19 @@ class BorrowRequestDecisionResponse(BaseModel):
   request_id: int
   status: str
   decided_at: datetime
+
+
+class BorrowRequestReturnResponse(BaseModel):
+  request_id: int
+  status: Literal["approved"]
+  return_requested_at: datetime
+
+
+class BorrowRequestConfirmReturnResponse(BaseModel):
+  request_id: int
+  status: Literal["ended"]
+  ended_at: datetime
+  return_note: str | None
 
 
 class BorrowRequestVehicle(BaseModel):
@@ -67,6 +89,9 @@ class BorrowRequestMineItem(BaseModel):
   created_at: datetime
   decided_at: datetime | None
   owner_message: str | None
+  return_requested_at: datetime | None = None
+  ended_at: datetime | None = None
+  return_note: str | None = None
   vehicle: BorrowRequestVehicle
   owner: BorrowRequestOwner | None
 
@@ -85,6 +110,9 @@ class IncomingBorrowRequestItem(BaseModel):
   created_at: datetime
   decided_at: datetime | None
   owner_message: str | None
+  return_requested_at: datetime | None = None
+  ended_at: datetime | None = None
+  return_note: str | None = None
   borrower: BorrowRequestBorrower | None
 
 
