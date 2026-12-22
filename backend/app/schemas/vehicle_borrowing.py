@@ -41,3 +41,28 @@ class VehiclePoolResponse(BaseModel):
   total: int
   page: int
   limit: int
+
+
+class OwnedVehicleLentOut(BaseModel):
+  request_id: int | None
+  borrower_name: str
+  lent_since: datetime | None
+  return_requested_at: datetime | None
+
+
+class OwnedVehicleItem(BaseModel):
+  vehicle_id: int
+  plate_number: str
+  body_number: str
+  vehicle_type: str
+  body_color: str
+  condition: str
+  verification_status: str
+  is_listed_for_borrow: bool
+  pickup_location: str | None
+  last_trip_route: VehicleBorrowRoute | None
+  lent_out: OwnedVehicleLentOut | None
+
+
+class OwnedVehicleResponse(BaseModel):
+  vehicle: OwnedVehicleItem | None

@@ -7,6 +7,7 @@ from app.core.permissions import get_driver_profile, require_approved_driver
 from app.database import get_db
 from app.models.account import Account
 from app.schemas.vehicle_borrowing import (
+  OwnedVehicleResponse,
   VehicleListingRequest,
   VehicleListingResponse,
   VehiclePoolResponse,
@@ -36,6 +37,7 @@ from app.services.borrow_requests import (
   confirm_borrow_return,
 )
 from app.services.vehicle_borrowing import (
+  get_my_owned_vehicle,
   list_owned_vehicle,
   list_vehicle_pool,
   unlist_owned_vehicle,
@@ -43,6 +45,14 @@ from app.services.vehicle_borrowing import (
 
 
 router = APIRouter()
+
+
+@router.get("/vehicles/mine", response_model=OwnedVehicleResponse)
+def get_my_owned_vehicle_endpoint(
+  db: Session = Depends(get_db),
+  driver_account: Account = Depends(require_approved_driver),
+):
+  return get_my_owned_vehicle(db, driver_account)
 
 
 @router.put("/vehicles/mine/listing", response_model=VehicleListingResponse)

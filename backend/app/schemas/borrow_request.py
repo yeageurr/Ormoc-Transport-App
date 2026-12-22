@@ -106,6 +106,7 @@ class BorrowRequestBorrower(BaseModel):
 
 class IncomingBorrowRequestItem(BaseModel):
   request_id: int
+  vehicle_id: int
   status: str
   created_at: datetime
   decided_at: datetime | None

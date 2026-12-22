@@ -618,6 +618,7 @@ ADMIN_ONLY_ROUTE_ALLOWLIST = {
 }
 
 APPROVED_DRIVER_ROUTE_EXPECTATIONS = {
+  ("GET", "/borrowing/vehicles/mine"),
   ("PUT", "/borrowing/vehicles/mine/listing"),
   ("DELETE", "/borrowing/vehicles/mine/listing"),
   ("GET", "/borrowing/pool"),

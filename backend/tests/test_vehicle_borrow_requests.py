@@ -423,6 +423,14 @@ def test_incoming_status_filter_and_sensitive_borrower_fields_are_status_scoped(
   ) == date(2030, 1, 29)
 
 
+def test_incoming_page_statement_selects_vehicle_id():
+  page_statement, _ = service._build_incoming_statements(
+    80, request_status="all", page=1, limit=50
+  )
+
+  assert "vehicle_borrow_requests.vehicle_id AS vehicle_id" in _sql(page_statement)
+
+
 def test_incoming_status_filter_accepts_ended_and_all_includes_it():
   ended_page, _ = service._build_incoming_statements(
     80, request_status="ended", page=1, limit=50
@@ -480,35 +488,35 @@ def test_incoming_list_masks_license_and_only_exposes_pending_or_approved_borrow
   db = _DB()
   db.page_rows = [
     {
-      "request_id": 3, "status": "pending", "created_at": datetime(2030, 1, 1, tzinfo=timezone.utc),
+      "request_id": 3, "vehicle_id": 81, "status": "pending", "created_at": datetime(2030, 1, 1, tzinfo=timezone.utc),
       "decided_at": None, "owner_message": None, "borrower_first_name": "Juan", "borrower_last_name": "Dela Cruz",
       "borrower_contact_number": "09171234567", "borrower_license_num": "ABC1234567890",
       "borrower_license_expiry": datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc),
       "return_requested_at": None, "ended_at": None, "return_note": None,
     },
     {
-      "request_id": 4, "status": "rejected", "created_at": datetime(2030, 1, 2, tzinfo=timezone.utc),
+      "request_id": 4, "vehicle_id": 81, "status": "rejected", "created_at": datetime(2030, 1, 2, tzinfo=timezone.utc),
       "decided_at": datetime(2030, 1, 3, tzinfo=timezone.utc), "owner_message": None,
       "borrower_first_name": "Ana", "borrower_last_name": "Santos", "borrower_contact_number": "09987654321",
       "borrower_license_num": "123456", "borrower_license_expiry": datetime(2030, 1, 1, tzinfo=timezone.utc),
       "return_requested_at": None, "ended_at": None, "return_note": None,
     },
     {
-      "request_id": 5, "status": "cancelled", "created_at": datetime(2030, 1, 3, tzinfo=timezone.utc),
+      "request_id": 5, "vehicle_id": 81, "status": "cancelled", "created_at": datetime(2030, 1, 3, tzinfo=timezone.utc),
       "decided_at": datetime(2030, 1, 4, tzinfo=timezone.utc), "owner_message": None,
       "borrower_first_name": "Lee", "borrower_last_name": "Tan", "borrower_contact_number": "09110000000",
       "borrower_license_num": "XYZ1234567", "borrower_license_expiry": datetime(2030, 1, 1, tzinfo=timezone.utc),
       "return_requested_at": None, "ended_at": None, "return_note": None,
     },
     {
-      "request_id": 6, "status": "approved", "created_at": datetime(2030, 1, 4, tzinfo=timezone.utc),
+      "request_id": 6, "vehicle_id": 81, "status": "approved", "created_at": datetime(2030, 1, 4, tzinfo=timezone.utc),
       "decided_at": datetime(2030, 1, 5, tzinfo=timezone.utc), "owner_message": "Approved",
       "borrower_first_name": "Kai", "borrower_last_name": "Dela Cruz", "borrower_contact_number": "09220000000",
       "borrower_license_num": "SHORT", "borrower_license_expiry": datetime(2030, 1, 1, tzinfo=timezone.utc),
       "return_requested_at": None, "ended_at": None, "return_note": None,
     },
     {
-      "request_id": 7, "status": "ended", "created_at": datetime(2030, 1, 5, tzinfo=timezone.utc),
+      "request_id": 7, "vehicle_id": 81, "status": "ended", "created_at": datetime(2030, 1, 5, tzinfo=timezone.utc),
       "decided_at": datetime(2030, 1, 6, tzinfo=timezone.utc), "owner_message": None,
       "borrower_first_name": "Former", "borrower_last_name": "Borrower", "borrower_contact_number": "09110000001",
       "borrower_license_num": "XYZ1234567", "borrower_license_expiry": datetime(2030, 1, 1, tzinfo=timezone.utc),
@@ -522,6 +530,7 @@ def test_incoming_list_masks_license_and_only_exposes_pending_or_approved_borrow
     db, CALLER_ACCOUNT, request_status="all", page=1, limit=50
   )
   assert response.total == 5
+  assert [item.vehicle_id for item in response.items] == [81, 81, 81, 81, 81]
   assert response.items[0].borrower.model_dump() == {
     "first_name": "Juan", "last_name": "Dela Cruz", "contact_number": "09171234567",
     "license_number_masked": "ABC•••••••890", "license_expiry_date": date(2030, 1, 29),
@@ -600,7 +609,7 @@ def test_route_models_serialize_exact_keys_for_all_four_routes(monkeypatch):
     borrowing, "list_incoming_borrow_requests",
     lambda *_args, **_kwargs: IncomingBorrowRequestResponse(
       items=[IncomingBorrowRequestItem(
-        request_id=1, status="pending", created_at=now, decided_at=None,
+        request_id=1, vehicle_id=81, status="pending", created_at=now, decided_at=None,
         owner_message=None,
         borrower=BorrowRequestBorrower(
           first_name="Borrower", last_name="Name", contact_number="09171234567",
@@ -638,7 +647,7 @@ def test_route_models_serialize_exact_keys_for_all_four_routes(monkeypatch):
   }
   assert set(mine.json()["items"][0]["owner"]) == {"name", "contact_number"}
   assert set(incoming.json()["items"][0]) == {
-    "request_id", "status", "created_at", "decided_at", "owner_message",
+    "request_id", "vehicle_id", "status", "created_at", "decided_at", "owner_message",
     "return_requested_at", "ended_at", "return_note", "borrower",
   }
   assert set(incoming.json()["items"][0]["borrower"]) == {

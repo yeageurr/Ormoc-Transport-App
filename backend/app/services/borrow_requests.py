@@ -927,6 +927,7 @@ def _build_incoming_statements(
   page_statement = (
     select(
       VehicleBorrowRequest.request_id.label("request_id"),
+      VehicleBorrowRequest.vehicle_id.label("vehicle_id"),
       VehicleBorrowRequest.status.label("status"),
       VehicleBorrowRequest.created_at.label("created_at"),
       VehicleBorrowRequest.decided_at.label("decided_at"),
@@ -992,6 +993,7 @@ def list_incoming_borrow_requests(
     items.append(
       IncomingBorrowRequestItem(
         request_id=row["request_id"],
+        vehicle_id=row["vehicle_id"],
         status=row["status"],
         created_at=row["created_at"],
         decided_at=row["decided_at"],
