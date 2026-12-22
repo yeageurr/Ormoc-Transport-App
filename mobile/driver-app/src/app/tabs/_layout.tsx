@@ -11,8 +11,9 @@ export default function TabsLayout() {
   const pageOrder: Record<string, number> = {
     '/tabs': 0,
     '/tabs/': 0,
-    '/tabs/trip-logs': 1,
-    '/tabs/profile': 2,
+    '/tabs/vehicles': 1,
+    '/tabs/trip-logs': 2,
+    '/tabs/profile': 3,
   };
   const previousOrder = pageOrder[previousPathname.current];
   const currentOrder = pageOrder[pathname];
@@ -31,6 +32,7 @@ export default function TabsLayout() {
           <Stack screenOptions={{ headerShown: false, animation, animationDuration: 0 }}>
             <Stack.Screen name="index" />
             <Stack.Screen name="explore" />
+            <Stack.Screen name="vehicles" />
             <Stack.Screen name="profile" />
             <Stack.Screen name="record-trip" />
             <Stack.Screen name="trip-logs" />

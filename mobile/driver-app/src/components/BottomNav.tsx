@@ -10,6 +10,7 @@ type NavItem = {
 
 const navItems: NavItem[] = [
   { label: 'Home', icon: 'home-outline', href: '/tabs' },
+  { label: 'Vehicles', icon: 'car-outline', href: '/tabs/vehicles' as Href },
   { label: 'Trip Logs', icon: 'reader-outline', href: '/tabs/trip-logs' },
   // Start Trip is a prominent action on the v2 Home screen.
   // { label: 'Start Trip', icon: 'navigate', href: '/tabs/record-trip' },
