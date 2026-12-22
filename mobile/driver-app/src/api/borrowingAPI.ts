@@ -7,6 +7,40 @@ export interface VehicleBorrowRoute {
   destination_name: string;
 }
 
+export type VehicleVerificationStatus = 'pending' | 'verified' | 'rejected';
+
+export interface OwnedVehicleLentOut {
+  request_id: number | null;
+  borrower_name: string;
+  lent_since: string | null;
+  return_requested_at: string | null;
+}
+
+export interface OwnedVehicleItem {
+  vehicle_id: number;
+  plate_number: string;
+  body_number: string;
+  vehicle_type: string;
+  body_color: string;
+  condition: string;
+  verification_status: VehicleVerificationStatus;
+  is_listed_for_borrow: boolean;
+  pickup_location: string | null;
+  last_trip_route: VehicleBorrowRoute | null;
+  lent_out: OwnedVehicleLentOut | null;
+}
+
+export interface OwnedVehicleResponse {
+  vehicle: OwnedVehicleItem | null;
+}
+
+export interface VehicleListingResponse {
+  vehicle_id: number;
+  is_listed_for_borrow: boolean;
+  pickup_location: string | null;
+  cancelled_request_count: number;
+}
+
 export interface VehiclePoolItem {
   vehicle_id: number;
   plate_number: string;
@@ -82,6 +116,28 @@ export async function getVehiclePool(page: number, limit: number): Promise<Vehic
   const { data } = await authClient.get<VehiclePoolResponse>('/borrowing/pool', {
     params: { page, limit },
   });
+  return data;
+}
+
+export async function getMyOwnedVehicle(): Promise<OwnedVehicleResponse> {
+  const { data } = await authClient.get<OwnedVehicleResponse>('/borrowing/vehicles/mine');
+  return data;
+}
+
+export async function listMyVehicleForBorrowing(
+  pickupLocation: string,
+): Promise<VehicleListingResponse> {
+  const { data } = await authClient.put<VehicleListingResponse>(
+    '/borrowing/vehicles/mine/listing',
+    { pickup_location: pickupLocation },
+  );
+  return data;
+}
+
+export async function unlistMyVehicleFromBorrowing(): Promise<VehicleListingResponse> {
+  const { data } = await authClient.delete<VehicleListingResponse>(
+    '/borrowing/vehicles/mine/listing',
+  );
   return data;
 }
 

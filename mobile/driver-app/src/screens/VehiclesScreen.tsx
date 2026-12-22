@@ -19,12 +19,17 @@ import {
   cancelBorrowRequest,
   createBorrowRequest,
   getBorrowingErrorMessage,
+  getMyOwnedVehicle,
   getMyBorrowRequests,
   getVehiclePool,
+  listMyVehicleForBorrowing,
   requestBorrowReturn,
+  unlistMyVehicleFromBorrowing,
   type BorrowRequestMineItem,
+  type OwnedVehicleItem,
   type VehiclePoolItem,
 } from '@/api/borrowingAPI';
+import MyOwnedVehicleSection from '@/components/MyOwnedVehicleSection';
 import MyVehicleSection from '@/components/MyVehicleSection';
 
 const POOL_PAGE_SIZE = 20;
@@ -44,6 +49,12 @@ export default function VehiclesScreen() {
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState<string | null>(null);
   const [requestsLoadedSuccessfully, setRequestsLoadedSuccessfully] = useState(false);
+  const [ownedVehicle, setOwnedVehicle] = useState<OwnedVehicleItem | null>(null);
+  const [ownedVehicleLoadedSuccessfully, setOwnedVehicleLoadedSuccessfully] = useState(false);
+  const [ownedVehicleLoading, setOwnedVehicleLoading] = useState(false);
+  const [ownedVehicleError, setOwnedVehicleError] = useState<string | null>(null);
+  const [pickupLocation, setPickupLocation] = useState('');
+  const [ownerAction, setOwnerAction] = useState<'listing' | 'unlisting' | null>(null);
   const [requestingVehicleId, setRequestingVehicleId] = useState<number | null>(null);
   const [cancellingRequestId, setCancellingRequestId] = useState<number | null>(null);
   const [requestBusy, setRequestBusy] = useState(false);
@@ -51,10 +62,13 @@ export default function VehiclesScreen() {
   const [returningRequestId, setReturningRequestId] = useState<number | null>(null);
   const poolSequence = useRef(0);
   const requestsSequence = useRef(0);
+  const ownedVehicleSequence = useRef(0);
+  const pickupDraftVehicleId = useRef<number | null>(null);
   const refreshSequence = useRef(0);
   const requestInFlight = useRef(false);
   const cancelInFlight = useRef(false);
   const returnInFlight = useRef(false);
+  const ownerActionInFlight = useRef(false);
 
   const loadPool = useCallback(async (page: number, append: boolean) => {
     const sequence = ++poolSequence.current;
@@ -98,6 +112,32 @@ export default function VehiclesScreen() {
     }
   }, []);
 
+  const loadOwnedVehicle = useCallback(async () => {
+    const sequence = ++ownedVehicleSequence.current;
+    setOwnedVehicleError(null);
+    setOwnedVehicleLoading(true);
+    try {
+      const result = await getMyOwnedVehicle();
+      if (sequence !== ownedVehicleSequence.current) return;
+      setOwnedVehicle(result.vehicle);
+      setOwnedVehicleLoadedSuccessfully(true);
+      if (result.vehicle && pickupDraftVehicleId.current !== result.vehicle.vehicle_id) {
+        pickupDraftVehicleId.current = result.vehicle.vehicle_id;
+        setPickupLocation(result.vehicle.pickup_location ?? '');
+      } else if (!result.vehicle) {
+        pickupDraftVehicleId.current = null;
+      }
+    } catch (error) {
+      if (sequence === ownedVehicleSequence.current) {
+        setOwnedVehicleError(
+          getBorrowingErrorMessage(error, 'Could not load your vehicle. Check your connection and try again.'),
+        );
+      }
+    } finally {
+      if (sequence === ownedVehicleSequence.current) setOwnedVehicleLoading(false);
+    }
+  }, []);
+
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
     setPoolRefreshing(true);
@@ -105,16 +145,24 @@ export default function VehiclesScreen() {
     if (sequence === refreshSequence.current) setPoolRefreshing(false);
   }, [loadPool, loadRequests]);
 
+  const refreshMyVehicle = useCallback(async () => {
+    await Promise.all([loadOwnedVehicle(), loadRequests()]);
+  }, [loadOwnedVehicle, loadRequests]);
+
   useFocusEffect(useCallback(() => {
     void loadRequests();
     if (section === 'pool') void loadPool(1, false);
+    if (section === 'mine') void loadOwnedVehicle();
     return () => {
       poolSequence.current += 1;
       requestsSequence.current += 1;
+      ownedVehicleSequence.current += 1;
       refreshSequence.current += 1;
       setPoolRefreshing(false);
+      setRequestsLoading(false);
+      setOwnedVehicleLoading(false);
     };
-  }, [loadPool, loadRequests, section]));
+  }, [loadOwnedVehicle, loadPool, loadRequests, section]));
 
   const pendingRequest = requests.find((item) => item.status === 'pending') ?? null;
   const latestRequest = requests[0] ?? null;
@@ -124,6 +172,91 @@ export default function VehiclesScreen() {
 
   const refreshAfterAction = async () => {
     await Promise.all([loadPool(1, false), loadRequests()]);
+  };
+
+  const applyListingResponse = (result: {
+    vehicle_id: number;
+    is_listed_for_borrow: boolean;
+    pickup_location: string | null;
+  }) => {
+    ownedVehicleSequence.current += 1;
+    setOwnedVehicle((current) => current && current.vehicle_id === result.vehicle_id
+      ? {
+        ...current,
+        is_listed_for_borrow: result.is_listed_for_borrow,
+        pickup_location: result.pickup_location,
+      }
+      : current);
+    pickupDraftVehicleId.current = result.vehicle_id;
+    setPickupLocation(result.pickup_location ?? '');
+  };
+
+  const updateOwnerListing = async () => {
+    if (ownerActionInFlight.current) return;
+    const trimmedLocation = pickupLocation.trim();
+    if (trimmedLocation.length < 1 || trimmedLocation.length > 120) return;
+    ownerActionInFlight.current = true;
+    setOwnerAction('listing');
+    try {
+      const result = await listMyVehicleForBorrowing(trimmedLocation);
+      applyListingResponse(result);
+      await loadOwnedVehicle();
+      Alert.alert('Vehicle listed', 'Your pickup location was saved and the vehicle is listed for borrowing.');
+    } catch (error) {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      Alert.alert(
+        'Vehicle listing',
+        status === 422
+          ? 'Please enter a pickup location from 1 to 120 characters.'
+          : getBorrowingErrorMessage(error),
+      );
+      if (status === 404 || status === 409) await loadOwnedVehicle();
+    } finally {
+      ownerActionInFlight.current = false;
+      setOwnerAction(null);
+    }
+  };
+
+  const runUnlist = async (guardAlreadyHeld = false) => {
+    if (!guardAlreadyHeld) {
+      if (ownerActionInFlight.current) return;
+      ownerActionInFlight.current = true;
+    }
+    setOwnerAction('unlisting');
+    try {
+      const result = await unlistMyVehicleFromBorrowing();
+      applyListingResponse(result);
+      await loadOwnedVehicle();
+      Alert.alert('Vehicle unlisted', 'The vehicle is no longer listed. Pending requests were cancelled.');
+    } catch (error) {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      Alert.alert(
+        'Vehicle listing',
+        status === 422 ? 'Could not update the listing. Please try again.' : getBorrowingErrorMessage(error),
+      );
+      if (status === 404 || status === 409) await loadOwnedVehicle();
+    } finally {
+      ownerActionInFlight.current = false;
+      setOwnerAction(null);
+    }
+  };
+
+  const confirmUnlist = () => {
+    if (ownerActionInFlight.current) return;
+    ownerActionInFlight.current = true;
+    try {
+      Alert.alert(
+        'Unlist vehicle?',
+        'Any pending requests for this vehicle will be cancelled.',
+        [
+          { text: 'Keep listed', style: 'cancel', onPress: () => { ownerActionInFlight.current = false; } },
+          { text: 'Unlist', style: 'destructive', onPress: () => { void runUnlist(true); } },
+        ],
+        { cancelable: false },
+      );
+    } catch {
+      ownerActionInFlight.current = false;
+    }
   };
 
   const runBorrowRequest = async (vehicleId: number) => {
@@ -260,17 +393,57 @@ export default function VehiclesScreen() {
       </View>
 
       {section === 'mine' ? (
-        <MyVehicleSection
-          requests={requests}
-          loadedSuccessfully={requestsLoadedSuccessfully}
-          loading={requestsLoading}
-          error={requestsError}
-          returningRequestId={returningRequestId}
-          onRetry={() => void loadRequests()}
-          onRefresh={() => void loadRequests()}
-          onReturn={confirmReturnRequest}
-          onOpenPool={() => setSection('pool')}
-        />
+        !ownedVehicleLoadedSuccessfully ? (
+          <View style={styles.centerState}>
+            {ownedVehicleError ? (
+              <>
+                <Text style={styles.bodyText}>{ownedVehicleError}</Text>
+                <ActionButton label="Retry vehicle status" onPress={() => void loadOwnedVehicle()} />
+              </>
+            ) : (
+              <>
+                <ActivityIndicator size="large" color="#2DD4BF" />
+                <Text style={styles.mutedText}>Loading vehicle status…</Text>
+              </>
+            )}
+          </View>
+        ) : ownedVehicle ? (
+          <MyOwnedVehicleSection
+            key={ownedVehicle.vehicle_id}
+            vehicle={ownedVehicle}
+            pickupLocation={pickupLocation}
+            onPickupLocationChange={setPickupLocation}
+            action={ownerAction}
+            refreshing={ownedVehicleLoading || requestsLoading}
+            error={ownedVehicleError}
+            onRefresh={() => void refreshMyVehicle()}
+            onRetry={() => void loadOwnedVehicle()}
+            onList={() => void updateOwnerListing()}
+            onUnlist={confirmUnlist}
+          />
+        ) : (
+          <>
+            {ownedVehicleError ? (
+              <View style={styles.inlineNotice}>
+                <Text style={styles.noticeText}>{ownedVehicleError}</Text>
+                <Pressable accessibilityRole="button" onPress={() => void loadOwnedVehicle()}>
+                  <Text style={styles.retryText}>Retry vehicle status</Text>
+                </Pressable>
+              </View>
+            ) : null}
+            <MyVehicleSection
+              requests={requests}
+              loadedSuccessfully={requestsLoadedSuccessfully}
+              loading={ownedVehicleLoading || requestsLoading}
+              error={requestsError}
+              returningRequestId={returningRequestId}
+              onRetry={() => void loadRequests()}
+              onRefresh={() => void refreshMyVehicle()}
+              onReturn={confirmReturnRequest}
+              onOpenPool={() => setSection('pool')}
+            />
+          </>
+        )
       ) : (
         <ScrollView
           style={styles.scroll}
