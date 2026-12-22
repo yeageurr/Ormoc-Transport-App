@@ -21,9 +21,11 @@ import {
   getBorrowingErrorMessage,
   getMyBorrowRequests,
   getVehiclePool,
+  requestBorrowReturn,
   type BorrowRequestMineItem,
   type VehiclePoolItem,
 } from '@/api/borrowingAPI';
+import MyVehicleSection from '@/components/MyVehicleSection';
 
 const POOL_PAGE_SIZE = 20;
 const REQUESTS_PAGE_SIZE = 200;
@@ -41,15 +43,18 @@ export default function VehiclesScreen() {
   const [requests, setRequests] = useState<BorrowRequestMineItem[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
   const [requestsError, setRequestsError] = useState<string | null>(null);
+  const [requestsLoadedSuccessfully, setRequestsLoadedSuccessfully] = useState(false);
   const [requestingVehicleId, setRequestingVehicleId] = useState<number | null>(null);
   const [cancellingRequestId, setCancellingRequestId] = useState<number | null>(null);
   const [requestBusy, setRequestBusy] = useState(false);
   const [cancelBusy, setCancelBusy] = useState(false);
+  const [returningRequestId, setReturningRequestId] = useState<number | null>(null);
   const poolSequence = useRef(0);
   const requestsSequence = useRef(0);
   const refreshSequence = useRef(0);
   const requestInFlight = useRef(false);
   const cancelInFlight = useRef(false);
+  const returnInFlight = useRef(false);
 
   const loadPool = useCallback(async (page: number, append: boolean) => {
     const sequence = ++poolSequence.current;
@@ -83,10 +88,10 @@ export default function VehiclesScreen() {
       const result = await getMyBorrowRequests(1, REQUESTS_PAGE_SIZE);
       if (sequence !== requestsSequence.current) return;
       setRequests(result.items);
+      setRequestsLoadedSuccessfully(true);
     } catch (error) {
       if (sequence === requestsSequence.current) {
         setRequestsError(getBorrowingErrorMessage(error, 'Could not load your borrow request status.'));
-        setRequests([]);
       }
     } finally {
       if (sequence === requestsSequence.current) setRequestsLoading(false);
@@ -101,14 +106,15 @@ export default function VehiclesScreen() {
   }, [loadPool, loadRequests]);
 
   useFocusEffect(useCallback(() => {
-    if (section !== 'pool') return undefined;
-    void refresh();
+    void loadRequests();
+    if (section === 'pool') void loadPool(1, false);
     return () => {
       poolSequence.current += 1;
       requestsSequence.current += 1;
       refreshSequence.current += 1;
+      setPoolRefreshing(false);
     };
-  }, [refresh, section]));
+  }, [loadPool, loadRequests, section]));
 
   const pendingRequest = requests.find((item) => item.status === 'pending') ?? null;
   const latestRequest = requests[0] ?? null;
@@ -177,6 +183,58 @@ export default function VehiclesScreen() {
     }
   };
 
+  const runReturnRequest = async (requestId: number) => {
+    setReturningRequestId(requestId);
+    try {
+      const result = await requestBorrowReturn(requestId);
+      setRequests((current) => current.map((item) => (
+        item.request_id === result.request_id
+          ? { ...item, return_requested_at: result.return_requested_at }
+          : item
+      )));
+      // Starting this load increments the sequence immediately, superseding any older request load.
+      await loadRequests();
+      Alert.alert('Return requested', 'Waiting for the owner to confirm the return.');
+    } catch (error) {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      Alert.alert(
+        'Return request',
+        status === 422
+          ? 'Please check the request and try again.'
+          : getBorrowingErrorMessage(error),
+      );
+      if (status === 404 || status === 409) await loadRequests();
+    } finally {
+      returnInFlight.current = false;
+      setReturningRequestId(null);
+    }
+  };
+
+  const confirmReturnRequest = (request: BorrowRequestMineItem) => {
+    if (returnInFlight.current) return;
+    returnInFlight.current = true;
+    try {
+      Alert.alert(
+        'Mark vehicle as returned?',
+        'Only do this after you have given the vehicle back to its owner. This cannot be undone.',
+        [
+          {
+            text: 'Not yet',
+            style: 'cancel',
+            onPress: () => { returnInFlight.current = false; },
+          },
+          {
+            text: 'Yes, I returned it',
+            onPress: () => { void runReturnRequest(request.request_id); },
+          },
+        ],
+        { cancelable: false },
+      );
+    } catch {
+      returnInFlight.current = false;
+    }
+  };
+
   const confirmCancelRequest = (request: BorrowRequestMineItem) => {
     Alert.alert(
       'Cancel borrow request?',
@@ -202,11 +260,17 @@ export default function VehiclesScreen() {
       </View>
 
       {section === 'mine' ? (
-        <View style={styles.comingSoon}>
-          <Ionicons name="car-outline" size={40} color="#2DD4BF" />
-          <Text style={styles.comingSoonTitle}>My Vehicle</Text>
-          <Text style={styles.mutedText}>Coming soon</Text>
-        </View>
+        <MyVehicleSection
+          requests={requests}
+          loadedSuccessfully={requestsLoadedSuccessfully}
+          loading={requestsLoading}
+          error={requestsError}
+          returningRequestId={returningRequestId}
+          onRetry={() => void loadRequests()}
+          onRefresh={() => void loadRequests()}
+          onReturn={confirmReturnRequest}
+          onOpenPool={() => setSection('pool')}
+        />
       ) : (
         <ScrollView
           style={styles.scroll}
@@ -252,6 +316,7 @@ export default function VehiclesScreen() {
           {approvedRequest ? (
             <View style={styles.statusCard}>
               <Text style={styles.statusTitle}>Your request was approved.</Text>
+              <ActionButton label="View my vehicle" onPress={() => setSection('mine')} secondary />
             </View>
           ) : null}
 
@@ -365,6 +430,4 @@ const styles = StyleSheet.create({
   secondaryButton: { backgroundColor: '#0C5C55', borderWidth: 1, borderColor: '#25877D' },
   disabledButton: { opacity: 0.5 },
   actionButtonText: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 13 },
-  comingSoon: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10 },
-  comingSoonTitle: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 18 },
 });

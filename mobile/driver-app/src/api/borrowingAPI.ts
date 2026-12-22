@@ -39,6 +39,12 @@ export interface BorrowRequestCancelled {
   decided_at: string;
 }
 
+export interface BorrowRequestReturnResponse {
+  request_id: number;
+  status: 'approved';
+  return_requested_at: string;
+}
+
 export interface BorrowRequestVehicle {
   vehicle_id: number;
   plate_number: string;
@@ -89,6 +95,13 @@ export async function createBorrowRequest(vehicleId: number): Promise<BorrowRequ
 export async function cancelBorrowRequest(requestId: number): Promise<BorrowRequestCancelled> {
   const { data } = await authClient.post<BorrowRequestCancelled>(
     `/borrowing/requests/${requestId}/cancel`,
+  );
+  return data;
+}
+
+export async function requestBorrowReturn(requestId: number): Promise<BorrowRequestReturnResponse> {
+  const { data } = await authClient.post<BorrowRequestReturnResponse>(
+    `/borrowing/requests/${requestId}/return`,
   );
   return data;
 }
