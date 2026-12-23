@@ -2,7 +2,7 @@
   "expo": {
     "name": "OTA",
     "slug": "driver-app",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/ota-app-icon.png",
     "scheme": "driverapp",
@@ -40,13 +40,28 @@
       ],
       "expo-secure-store",
       [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Allow Ormoc Transport Driver to take a photo of your vehicle registration document.",
+          "photosPermission": "Allow Ormoc Transport Driver to choose a vehicle registration document.",
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-location",
         {
           "locationWhenInUsePermission": "Allow Ormoc Transport Driver to access your location while you are using the app for GPS tracking."
         }
       ],
       "@rnmapbox/maps",
-      "expo-font"
+      "expo-font",
+      [
+        "rn-mlkit-ocr",
+        {
+          "ocrModels": ["latin"],
+          "ocrUseBundled": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

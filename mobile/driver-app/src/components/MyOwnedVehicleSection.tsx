@@ -14,6 +14,11 @@ import {
 } from 'react-native';
 
 import type { IncomingBorrowRequestItem, OwnedVehicleItem } from '@/api/borrowingAPI';
+import type { VehicleRegistrationStatusResponse } from '@/api/vehicleRegistrationAPI';
+import VehicleRegistrationForm, {
+  type RegistrationPhoto,
+  type RegistrationValues,
+} from '@/components/VehicleRegistrationForm';
 
 type OwnerAction = 'listing' | 'unlisting' | 'approving' | 'rejecting' | 'confirming-return' | null;
 
@@ -45,6 +50,20 @@ interface MyOwnedVehicleSectionProps {
   onApprove: (requestId: number) => void;
   onReject: (requestId: number) => void;
   onConfirmReturn: (requestId: number) => void;
+  registrationStatus: VehicleRegistrationStatusResponse | null;
+  registrationStatusLoading: boolean;
+  registrationStatusError: string | null;
+  resubmitOpen: boolean;
+  onRetryRegistrationStatus: () => void;
+  onOpenResubmit: () => void;
+  onCancelResubmit: () => void;
+  onResubmitSuccess: () => void;
+  onCheckRegistrationStatus: () => Promise<VehicleRegistrationStatusResponse | null>;
+  registrationValues: RegistrationValues;
+  registrationInitialValues: RegistrationValues;
+  registrationPhoto: RegistrationPhoto | null;
+  onRegistrationValuesChange: (values: RegistrationValues) => void;
+  onRegistrationPhotoChange: (photo: RegistrationPhoto | null) => void;
 }
 
 export default function MyOwnedVehicleSection({
@@ -75,6 +94,20 @@ export default function MyOwnedVehicleSection({
   onApprove,
   onReject,
   onConfirmReturn,
+  registrationStatus,
+  registrationStatusLoading,
+  registrationStatusError,
+  resubmitOpen,
+  onRetryRegistrationStatus,
+  onOpenResubmit,
+  onCancelResubmit,
+  onResubmitSuccess,
+  onCheckRegistrationStatus,
+  registrationValues,
+  registrationInitialValues,
+  registrationPhoto,
+  onRegistrationValuesChange,
+  onRegistrationPhotoChange,
 }: MyOwnedVehicleSectionProps) {
   const scrollRef = useRef<ScrollView | null>(null);
   const focusedInputTarget = useRef<number | null>(null);
@@ -143,6 +176,46 @@ export default function MyOwnedVehicleSection({
           <View style={styles.statusBadge}>
             <Text style={styles.statusText}>{vehicle.verification_status}</Text>
           </View>
+          {registrationStatusError ? (
+            <View style={styles.inlineNotice}>
+              <Text style={styles.errorText}>{registrationStatusError}</Text>
+              <Pressable accessibilityRole="button" onPress={onRetryRegistrationStatus}>
+                <Text style={styles.retryText}>Retry vehicle status</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {vehicle.verification_status === 'pending' ? (
+            <Text style={styles.mutedText}>Your vehicle registration is pending review.</Text>
+          ) : null}
+          {vehicle.verification_status === 'rejected' && !registrationStatusError && !registrationStatus ? (
+            <View style={styles.registrationLoading}>
+              {registrationStatusLoading ? <ActivityIndicator size="small" color="#2DD4BF" /> : null}
+              <Text style={styles.mutedText}>Loading registration review…</Text>
+            </View>
+          ) : null}
+          {vehicle.verification_status === 'rejected' && registrationStatus ? (
+            <View style={styles.rejectionPanel}>
+              <Text style={styles.statusTitle}>Vehicle registration rejected</Text>
+              {registrationStatus.rejection_reason ? (
+                <Text style={styles.errorText}>Reason: {registrationStatus.rejection_reason}</Text>
+              ) : null}
+              {resubmitOpen ? (
+                <VehicleRegistrationForm
+                  rejectedVehicle={registrationStatus}
+                  values={registrationValues}
+                  initialValues={registrationInitialValues}
+                  photo={registrationPhoto}
+                  onValuesChange={onRegistrationValuesChange}
+                  onPhotoChange={onRegistrationPhotoChange}
+                  onCancel={onCancelResubmit}
+                  onSuccess={onResubmitSuccess}
+                  onCheckStatus={onCheckRegistrationStatus}
+                />
+              ) : (
+                <ActionButton label="Resubmit registration" onPress={onOpenResubmit} />
+              )}
+            </View>
+          ) : null}
           <Detail label="Pickup" value={vehicle.pickup_location ?? 'Not specified'} />
           <Detail
             label="Route"
@@ -385,6 +458,8 @@ const styles = StyleSheet.create({
   mutedText: { color: '#A9D1CC', fontFamily: 'Poppins_400Regular', fontSize: 11 },
   lentNotice: { borderRadius: 9, backgroundColor: '#0B4944', padding: 12, gap: 6, marginTop: 4 },
   inlineNotice: { borderRadius: 9, backgroundColor: '#123F3C', padding: 12, gap: 6 },
+  registrationLoading: { alignItems: 'center', gap: 6 },
+  rejectionPanel: { borderRadius: 9, backgroundColor: '#123F3C', padding: 12, gap: 8 },
   errorText: { color: '#F5D9A8', fontFamily: 'Poppins_400Regular', fontSize: 12 },
   retryText: { color: '#2DD4BF', fontFamily: 'Poppins_600SemiBold', fontSize: 12 },
   actionButton: { minHeight: 42, borderRadius: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, paddingVertical: 10, marginTop: 5, backgroundColor: '#07877A' },

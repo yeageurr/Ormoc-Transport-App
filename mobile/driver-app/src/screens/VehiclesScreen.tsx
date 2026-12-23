@@ -34,14 +34,33 @@ import {
   type OwnedVehicleItem,
   type VehiclePoolItem,
 } from '@/api/borrowingAPI';
+import {
+  getMyVehicleRegistration,
+  getVehicleRegistrationErrorMessage,
+  type VehicleRegistrationStatusResponse,
+} from '@/api/vehicleRegistrationAPI';
 import MyOwnedVehicleSection from '@/components/MyOwnedVehicleSection';
 import MyVehicleSection from '@/components/MyVehicleSection';
+import VehicleRegistrationForm, {
+  getVehicleRegistrationFormValues,
+  type RegistrationPhoto,
+  type RegistrationValues,
+} from '@/components/VehicleRegistrationForm';
 
 const POOL_PAGE_SIZE = 20;
 const REQUESTS_PAGE_SIZE = 200;
 const INCOMING_REQUESTS_PAGE_SIZE = 50;
 
 type VehicleSection = 'pool' | 'mine';
+type RegistrationMode = 'create' | 'resubmit' | null;
+
+const EMPTY_REGISTRATION_VALUES: RegistrationValues = {
+  plate_number: '',
+  body_number: '',
+  body_color: '#FFFFFF',
+  vehicle_type: '',
+  registry_expiration: '',
+};
 
 export default function VehiclesScreen() {
   const [section, setSection] = useState<VehicleSection>('pool');
@@ -69,6 +88,14 @@ export default function VehiclesScreen() {
   const [ownedVehicleLoadedSuccessfully, setOwnedVehicleLoadedSuccessfully] = useState(false);
   const [ownedVehicleLoading, setOwnedVehicleLoading] = useState(false);
   const [ownedVehicleError, setOwnedVehicleError] = useState<string | null>(null);
+  const [registrationStatus, setRegistrationStatus] = useState<VehicleRegistrationStatusResponse | null>(null);
+  const [registrationStatusLoading, setRegistrationStatusLoading] = useState(false);
+  const [registrationStatusError, setRegistrationStatusError] = useState<string | null>(null);
+  const [registrationFormOpen, setRegistrationFormOpen] = useState(false);
+  const [registrationFormMode, setRegistrationFormMode] = useState<RegistrationMode>(null);
+  const [registrationDraft, setRegistrationDraft] = useState(EMPTY_REGISTRATION_VALUES);
+  const [registrationInitialValues, setRegistrationInitialValues] = useState(EMPTY_REGISTRATION_VALUES);
+  const [registrationPhoto, setRegistrationPhoto] = useState<RegistrationPhoto | null>(null);
   const [pickupLocation, setPickupLocation] = useState('');
   const [ownerAction, setOwnerAction] = useState<'listing' | 'unlisting' | 'approving' | 'rejecting' | 'confirming-return' | null>(null);
   const [requestingVehicleId, setRequestingVehicleId] = useState<number | null>(null);
@@ -79,6 +106,8 @@ export default function VehiclesScreen() {
   const poolSequence = useRef(0);
   const requestsSequence = useRef(0);
   const ownedVehicleSequence = useRef(0);
+  const registrationSequence = useRef(0);
+  const registrationFormModeRef = useRef<RegistrationMode>(null);
   const incomingSequence = useRef(0);
   const incomingEpoch = useRef(0);
   const pickupDraftVehicleId = useRef<number | null>(null);
@@ -87,6 +116,35 @@ export default function VehiclesScreen() {
   const cancelInFlight = useRef(false);
   const returnInFlight = useRef(false);
   const ownerActionInFlight = useRef(false);
+
+  const openNewVehicleRegistration = useCallback(() => {
+    registrationFormModeRef.current = 'create';
+    setRegistrationFormMode('create');
+    setRegistrationDraft(EMPTY_REGISTRATION_VALUES);
+    setRegistrationInitialValues(EMPTY_REGISTRATION_VALUES);
+    setRegistrationPhoto(null);
+    setRegistrationFormOpen(true);
+  }, []);
+
+  const openVehicleResubmission = useCallback(() => {
+    if (!registrationStatus) return;
+    const initialValues = getVehicleRegistrationFormValues(registrationStatus);
+    registrationFormModeRef.current = 'resubmit';
+    setRegistrationFormMode('resubmit');
+    setRegistrationInitialValues(initialValues);
+    setRegistrationDraft(initialValues);
+    setRegistrationPhoto(null);
+    setRegistrationFormOpen(true);
+  }, [registrationStatus]);
+
+  const closeVehicleRegistrationForm = useCallback(() => {
+    registrationFormModeRef.current = null;
+    setRegistrationFormMode(null);
+    setRegistrationFormOpen(false);
+    setRegistrationDraft(EMPTY_REGISTRATION_VALUES);
+    setRegistrationInitialValues(EMPTY_REGISTRATION_VALUES);
+    setRegistrationPhoto(null);
+  }, []);
 
   const loadPool = useCallback(async (page: number, append: boolean) => {
     const sequence = ++poolSequence.current;
@@ -121,6 +179,9 @@ export default function VehiclesScreen() {
       if (sequence !== requestsSequence.current) return;
       setRequests(result.items);
       setRequestsLoadedSuccessfully(true);
+      if (registrationFormModeRef.current && result.items.some((item) => item.status === 'approved')) {
+        closeVehicleRegistrationForm();
+      }
     } catch (error) {
       if (sequence === requestsSequence.current) {
         setRequestsError(getBorrowingErrorMessage(error, 'Could not load your borrow request status.'));
@@ -128,7 +189,39 @@ export default function VehiclesScreen() {
     } finally {
       if (sequence === requestsSequence.current) setRequestsLoading(false);
     }
-  }, []);
+  }, [closeVehicleRegistrationForm]);
+
+  const loadRegistrationStatus = useCallback(async (allowMissing = false) => {
+    const sequence = ++registrationSequence.current;
+    setRegistrationStatusError(null);
+    setRegistrationStatusLoading(true);
+    try {
+      const result = await getMyVehicleRegistration();
+      if (sequence !== registrationSequence.current) throw new Error('Stale registration status response.');
+      setRegistrationStatus(result);
+      if (registrationFormModeRef.current === 'resubmit' && result.verification_status !== 'rejected') {
+        closeVehicleRegistrationForm();
+      }
+      return result;
+    } catch (error) {
+      const status = isAxiosError(error) ? error.response?.status : undefined;
+      if (sequence === registrationSequence.current && allowMissing && status === 404) {
+        setRegistrationStatus(null);
+        return null;
+      }
+      if (sequence === registrationSequence.current) {
+        setRegistrationStatusError(
+          getVehicleRegistrationErrorMessage(
+            error,
+            'Could not load vehicle registration status. Check your connection and try again.',
+          ),
+        );
+      }
+      throw error;
+    } finally {
+      if (sequence === registrationSequence.current) setRegistrationStatusLoading(false);
+    }
+  }, [closeVehicleRegistrationForm]);
 
   const loadOwnedVehicle = useCallback(async () => {
     const sequence = ++ownedVehicleSequence.current;
@@ -139,6 +232,15 @@ export default function VehiclesScreen() {
       if (sequence !== ownedVehicleSequence.current) return;
       setOwnedVehicle(result.vehicle);
       setOwnedVehicleLoadedSuccessfully(true);
+      if (result.vehicle) {
+        if (registrationFormModeRef.current === 'create') closeVehicleRegistrationForm();
+        void loadRegistrationStatus().catch(() => undefined);
+      } else {
+        registrationSequence.current += 1;
+        setRegistrationStatus(null);
+        setRegistrationStatusError(null);
+        setRegistrationStatusLoading(false);
+      }
       if (result.vehicle && pickupDraftVehicleId.current !== result.vehicle.vehicle_id) {
         pickupDraftVehicleId.current = result.vehicle.vehicle_id;
         setPickupLocation(result.vehicle.pickup_location ?? '');
@@ -154,7 +256,7 @@ export default function VehiclesScreen() {
     } finally {
       if (sequence === ownedVehicleSequence.current) setOwnedVehicleLoading(false);
     }
-  }, []);
+  }, [closeVehicleRegistrationForm, loadRegistrationStatus]);
 
   const loadIncomingRequests = useCallback(async (page = 1, append = false) => {
     const epoch = append ? incomingEpoch.current : ++incomingEpoch.current;
@@ -210,6 +312,7 @@ export default function VehiclesScreen() {
       poolSequence.current += 1;
       requestsSequence.current += 1;
       ownedVehicleSequence.current += 1;
+      registrationSequence.current += 1;
       incomingSequence.current += 1;
       incomingEpoch.current += 1;
       refreshSequence.current += 1;
@@ -218,6 +321,7 @@ export default function VehiclesScreen() {
       setRequestsLoading(false);
       setOwnedVehicleLoading(false);
       setIncomingLoading(false);
+      setRegistrationStatusLoading(false);
     };
   }, [loadIncomingRequests, loadOwnedVehicle, loadPool, loadRequests, section]));
 
@@ -578,6 +682,11 @@ export default function VehiclesScreen() {
 
   const currentReturnRequestId = ownedVehicle?.lent_out?.request_id ?? null;
   const currentReturnNote = currentReturnRequestId === null ? '' : returnNotes[currentReturnRequestId] ?? '';
+  const checkRegistrationStatus = async () => loadRegistrationStatus(true);
+  const completeVehicleRegistration = () => {
+    closeVehicleRegistrationForm();
+    void refreshMyVehicle();
+  };
 
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
@@ -645,9 +754,44 @@ export default function VehiclesScreen() {
               onApprove={confirmApproveRequest}
               onReject={confirmRejectRequest}
               onConfirmReturn={confirmOwnerReturn}
+              registrationStatus={registrationStatus}
+              registrationStatusLoading={registrationStatusLoading}
+              registrationStatusError={registrationStatusError}
+              resubmitOpen={registrationFormOpen && registrationFormMode === 'resubmit'}
+              onRetryRegistrationStatus={() => { void loadRegistrationStatus().catch(() => undefined); }}
+              onOpenResubmit={openVehicleResubmission}
+              onCancelResubmit={closeVehicleRegistrationForm}
+              onResubmitSuccess={completeVehicleRegistration}
+              onCheckRegistrationStatus={checkRegistrationStatus}
+              registrationValues={registrationDraft}
+              registrationInitialValues={registrationInitialValues}
+              registrationPhoto={registrationPhoto}
+              onRegistrationValuesChange={setRegistrationDraft}
+              onRegistrationPhotoChange={setRegistrationPhoto}
             />
           ) : (
             <>
+              {requestsLoadedSuccessfully && !requests.some((item) => item.status === 'approved') ? (
+                registrationFormOpen ? (
+                  <ScrollView style={styles.scroll} contentContainerStyle={styles.poolContent} keyboardShouldPersistTaps="handled">
+                    <VehicleRegistrationForm
+                      values={registrationDraft}
+                      initialValues={registrationInitialValues}
+                      photo={registrationPhoto}
+                      onValuesChange={setRegistrationDraft}
+                      onPhotoChange={setRegistrationPhoto}
+                      onCancel={closeVehicleRegistrationForm}
+                      onSuccess={completeVehicleRegistration}
+                      onCheckStatus={checkRegistrationStatus}
+                    />
+                  </ScrollView>
+                ) : (
+                  <Pressable accessibilityRole="button" onPress={openNewVehicleRegistration} style={styles.registerButton}>
+                    <Ionicons name="car-outline" size={20} color="#FFFFFF" />
+                    <Text style={styles.registerButtonText}>Register a vehicle</Text>
+                  </Pressable>
+                )
+              ) : null}
               {ownedVehicleError ? (
                 <View style={styles.inlineNotice}>
                   <Text style={styles.noticeText}>{ownedVehicleError}</Text>
@@ -819,6 +963,8 @@ const styles = StyleSheet.create({
   noticeText: { color: '#F5D9A8', fontFamily: 'Poppins_400Regular', fontSize: 12 },
   retryText: { color: '#2DD4BF', fontFamily: 'Poppins_600SemiBold', fontSize: 12 },
   centerState: { alignItems: 'center', justifyContent: 'center', gap: 12, paddingVertical: 48 },
+  registerButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 9, backgroundColor: '#07877A', paddingHorizontal: 14, marginBottom: 10 },
+  registerButtonText: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 13 },
   vehicleCard: { borderWidth: 1, borderColor: '#155E58', borderRadius: 12, backgroundColor: '#063B37', padding: 14, gap: 7 },
   vehicleHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 3 },
   plate: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 17 },
