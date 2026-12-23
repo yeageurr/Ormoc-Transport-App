@@ -112,6 +112,47 @@ export interface BorrowRequestMineResponse {
   limit: number;
 }
 
+export interface BorrowRequestBorrower {
+  first_name: string;
+  last_name: string;
+  contact_number: string;
+  license_number_masked: string;
+  license_expiry_date: string;
+}
+
+export interface IncomingBorrowRequestItem {
+  request_id: number;
+  vehicle_id: number;
+  status: string;
+  created_at: string;
+  decided_at: string | null;
+  owner_message: string | null;
+  return_requested_at: string | null;
+  ended_at: string | null;
+  return_note: string | null;
+  borrower: BorrowRequestBorrower | null;
+}
+
+export interface IncomingBorrowRequestResponse {
+  items: IncomingBorrowRequestItem[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface BorrowRequestDecisionResponse {
+  request_id: number;
+  status: 'approved' | 'rejected';
+  decided_at: string;
+}
+
+export interface BorrowRequestConfirmReturnResponse {
+  request_id: number;
+  status: 'ended';
+  ended_at: string;
+  return_note: string | null;
+}
+
 export async function getVehiclePool(page: number, limit: number): Promise<VehiclePoolResponse> {
   const { data } = await authClient.get<VehiclePoolResponse>('/borrowing/pool', {
     params: { page, limit },
@@ -166,6 +207,47 @@ export async function getMyBorrowRequests(page: number, limit: number): Promise<
   const { data } = await authClient.get<BorrowRequestMineResponse>('/borrowing/requests/mine', {
     params: { page, limit },
   });
+  return data;
+}
+
+export async function getIncomingBorrowRequests(
+  page: number,
+  limit: number,
+): Promise<IncomingBorrowRequestResponse> {
+  const { data } = await authClient.get<IncomingBorrowRequestResponse>('/borrowing/requests/incoming', {
+    params: { status: 'pending', page, limit },
+  });
+  return data;
+}
+
+export async function approveBorrowRequest(
+  requestId: number,
+): Promise<BorrowRequestDecisionResponse> {
+  const { data } = await authClient.post<BorrowRequestDecisionResponse>(
+    `/borrowing/requests/${requestId}/approve`,
+  );
+  return data;
+}
+
+export async function rejectBorrowRequest(
+  requestId: number,
+  ownerMessage: string,
+): Promise<BorrowRequestDecisionResponse> {
+  const { data } = await authClient.post<BorrowRequestDecisionResponse>(
+    `/borrowing/requests/${requestId}/reject`,
+    { owner_message: ownerMessage },
+  );
+  return data;
+}
+
+export async function confirmBorrowReturn(
+  requestId: number,
+  note?: string,
+): Promise<BorrowRequestConfirmReturnResponse> {
+  const { data } = await authClient.post<BorrowRequestConfirmReturnResponse>(
+    `/borrowing/requests/${requestId}/confirm-return`,
+    note ? { note } : undefined,
+  );
   return data;
 }
 
