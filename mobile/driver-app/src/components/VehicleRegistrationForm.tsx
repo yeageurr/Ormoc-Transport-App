@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 
 import {
+  getVehicleRegistrationDocument,
   getVehicleRegistrationErrorMessage,
   registerMyVehicle,
   resubmitMyVehicleRegistration,
@@ -134,6 +135,11 @@ export default function VehicleRegistrationForm({
   const [colorPickerVisible, setColorPickerVisible] = useState(false);
   const [colorDraft, setColorDraft] = useState(values.body_color.toUpperCase());
   const [colorPickerSession, setColorPickerSession] = useState(0);
+  const [reviewing, setReviewing] = useState(false);
+  const [reviewDocumentUrl, setReviewDocumentUrl] = useState<string | null>(null);
+  const [reviewDocumentLoading, setReviewDocumentLoading] = useState(false);
+  const [reviewDocumentError, setReviewDocumentError] = useState(false);
+  const reviewDocumentRequest = useRef(0);
   const submitGuard = useRef(false);
 
   const setField = (key: keyof RegistrationValues, value: string) => {
@@ -180,6 +186,49 @@ export default function VehicleRegistrationForm({
       setField('body_color', selected);
     }
     setColorPickerVisible(false);
+  };
+
+  const handleReview = () => {
+    if (busy || needsStatusCheck) return;
+    const validationMessage = validate();
+    if (validationMessage) {
+      setFieldError(validationMessage);
+      return;
+    }
+
+    setFieldError(null);
+    setRequestError(null);
+    setReviewing(true);
+    setReviewDocumentUrl(null);
+    setReviewDocumentError(false);
+    if (rejectedVehicle && !photo && rejectedVehicle.has_document) {
+      const requestId = ++reviewDocumentRequest.current;
+      setReviewDocumentLoading(true);
+      void getVehicleRegistrationDocument(rejectedVehicle.vehicle_id)
+        .then((result) => {
+          if (requestId === reviewDocumentRequest.current) setReviewDocumentUrl(result.url);
+        })
+        .catch(() => {
+          if (requestId === reviewDocumentRequest.current) setReviewDocumentError(true);
+        })
+        .finally(() => {
+          if (requestId === reviewDocumentRequest.current) setReviewDocumentLoading(false);
+        });
+    }
+  };
+
+  const backToEdit = () => {
+    reviewDocumentRequest.current += 1;
+    setReviewDocumentLoading(false);
+    setReviewing(false);
+  };
+
+  const changed = {
+    plate_number: values.plate_number.trim().toUpperCase() !== initialValues.plate_number.trim().toUpperCase(),
+    body_number: values.body_number.trim().toUpperCase() !== initialValues.body_number.trim().toUpperCase(),
+    body_color: values.body_color.trim().toUpperCase() !== initialValues.body_color.trim().toUpperCase(),
+    vehicle_type: values.vehicle_type.trim() !== initialValues.vehicle_type.trim(),
+    registry_expiration: values.registry_expiration !== initialValues.registry_expiration,
   };
 
   const pickDocument = async (fromCamera: boolean) => {
@@ -342,8 +391,63 @@ export default function VehicleRegistrationForm({
 
   return (
     <View style={styles.form}>
-      <Text style={styles.heading}>{rejectedVehicle ? 'Resubmit vehicle registration' : 'Register a vehicle'}</Text>
-      {rejectedVehicle?.rejection_reason ? <Text style={styles.reason}>Reason: {rejectedVehicle.rejection_reason}</Text> : null}
+      <Text style={styles.heading}>
+        {reviewing
+          ? rejectedVehicle ? 'Review vehicle resubmission' : 'Review vehicle registration'
+          : rejectedVehicle ? 'Resubmit vehicle registration' : 'Register a vehicle'}
+      </Text>
+      {!reviewing && rejectedVehicle?.rejection_reason ? <Text style={styles.reason}>Reason: {rejectedVehicle.rejection_reason}</Text> : null}
+      {reviewing ? (
+        <>
+          <ReviewDetail label="Plate number" value={values.plate_number.trim().toUpperCase()} changed={Boolean(rejectedVehicle && changed.plate_number)} />
+          <ReviewDetail label="Body number" value={values.body_number.trim().toUpperCase()} changed={Boolean(rejectedVehicle && changed.body_number)} />
+          <ReviewDetail label="Vehicle type" value={values.vehicle_type.trim()} changed={Boolean(rejectedVehicle && changed.vehicle_type)} />
+          <View style={styles.reviewRow}>
+            <Text style={styles.reviewLabel}>Body color</Text>
+            <View style={styles.reviewValueRow}>
+              <View style={[styles.reviewColorSwatch, { backgroundColor: values.body_color.toUpperCase() }]} />
+              <Text style={styles.reviewValue}>{values.body_color.toUpperCase()}</Text>
+              {rejectedVehicle && changed.body_color ? <Text style={styles.changedBadge}>Changed</Text> : null}
+            </View>
+          </View>
+          <ReviewDetail label="Registry expiry" value={values.registry_expiration} changed={Boolean(rejectedVehicle && changed.registry_expiration)} />
+          <View style={styles.reviewPhotoBlock}>
+            <Text style={styles.reviewLabel}>OR/CR photo</Text>
+            {photo ? (
+              <>
+                <Image source={{ uri: photo.uri }} style={styles.reviewPhoto} contentFit="contain" />
+                {rejectedVehicle ? <Text style={styles.changedBadge}>Replacement photo</Text> : null}
+              </>
+            ) : reviewDocumentLoading ? (
+              <ActivityIndicator color="#2DD4BF" />
+            ) : reviewDocumentUrl ? (
+              <Image source={{ uri: reviewDocumentUrl }} style={styles.reviewPhoto} contentFit="contain" />
+            ) : reviewDocumentError ? (
+              <Text style={styles.reviewMuted}>Could not load the saved OR/CR photo.</Text>
+            ) : rejectedVehicle?.has_document ? (
+              <Text style={styles.reviewMuted}>Saved OR/CR photo unavailable.</Text>
+            ) : (
+              <Text style={styles.reviewMuted}>No saved OR/CR photo.</Text>
+            )}
+          </View>
+          {fieldError ? <Text accessibilityRole="alert" style={styles.error}>{fieldError}</Text> : null}
+          {requestError ? <Text accessibilityRole="alert" style={styles.error}>{requestError}</Text> : null}
+          {needsStatusCheck ? (
+            <Pressable accessibilityRole="button" disabled={checkingStatus} onPress={() => { void recheckStatus(); }} style={styles.secondaryButton}>
+              {checkingStatus ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Retry vehicle status</Text>}
+            </Pressable>
+          ) : null}
+          <View style={styles.reviewActions}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={backToEdit} style={styles.secondaryButton}>
+              <Text style={styles.buttonText}>Back</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" disabled={busy || needsStatusCheck} onPress={() => { void handleSubmit(); }} style={[styles.button, (busy || needsStatusCheck) && styles.disabled]}>
+              {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>{rejectedVehicle ? 'Submit resubmission' : 'Submit'}</Text>}
+            </Pressable>
+          </View>
+        </>
+      ) : (
+        <>
       <Field label="Plate number" value={values.plate_number} onChangeText={(value) => setField('plate_number', value)} maxLength={8} />
       <Field label="Body number" value={values.body_number} onChangeText={(value) => setField('body_number', value)} maxLength={10} />
       <Text style={styles.label}>Body color</Text>
@@ -372,12 +476,14 @@ export default function VehicleRegistrationForm({
           {checkingStatus ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Retry vehicle status</Text>}
         </Pressable>
       ) : null}
-      <Pressable accessibilityRole="button" disabled={busy || needsStatusCheck} onPress={() => { void handleSubmit(); }} style={[styles.button, (busy || needsStatusCheck) && styles.disabled]}>
-        {busy ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>{rejectedVehicle ? 'Resubmit' : 'Submit registration'}</Text>}
+      <Pressable accessibilityRole="button" disabled={busy || needsStatusCheck} onPress={handleReview} style={[styles.button, (busy || needsStatusCheck) && styles.disabled]}>
+        <Text style={styles.buttonText}>Review before submit</Text>
       </Pressable>
       <Pressable accessibilityRole="button" disabled={busy} onPress={onCancel} style={styles.cancel}>
         <Text style={styles.cancelText}>Cancel</Text>
       </Pressable>
+        </>
+      )}
       {Platform.OS === 'ios' ? (
         <Modal
           visible={datePickerVisible}
@@ -475,6 +581,18 @@ function Field({
   );
 }
 
+function ReviewDetail({ label, value, changed }: { label: string; value: string; changed: boolean }) {
+  return (
+    <View style={styles.reviewRow}>
+      <Text style={styles.reviewLabel}>{label}</Text>
+      <View style={styles.reviewValueRow}>
+        <Text style={styles.reviewValue}>{value}</Text>
+        {changed ? <Text style={styles.changedBadge}>Changed</Text> : null}
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   form: { marginTop: 10, borderWidth: 1, borderColor: '#155E58', borderRadius: 12, backgroundColor: '#063B37', padding: 14, gap: 9 },
   heading: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 16 },
@@ -498,6 +616,16 @@ const styles = StyleSheet.create({
   colorPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   largeColorPreview: { width: 40, height: 40, borderRadius: 8, borderWidth: 1, borderColor: '#A9D1CC' },
   previewHex: { color: '#FFFFFF', fontFamily: 'Poppins_500Medium' },
+  reviewRow: { gap: 4, borderBottomWidth: 1, borderBottomColor: '#155E58', paddingBottom: 8 },
+  reviewLabel: { color: '#A9D1CC', fontFamily: 'Poppins_500Medium', fontSize: 12 },
+  reviewValueRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
+  reviewValue: { color: '#FFFFFF', fontFamily: 'Poppins_400Regular', fontSize: 14 },
+  changedBadge: { color: '#073B37', backgroundColor: '#A7F3D0', overflow: 'hidden', borderRadius: 5, paddingHorizontal: 7, paddingVertical: 2, fontFamily: 'Poppins_500Medium', fontSize: 10 },
+  reviewColorSwatch: { width: 24, height: 24, borderWidth: 1, borderColor: '#A9D1CC', borderRadius: 5 },
+  reviewPhotoBlock: { gap: 6 },
+  reviewPhoto: { width: '100%', height: 190, borderRadius: 8, backgroundColor: '#082F2C' },
+  reviewMuted: { color: '#A9D1CC', fontFamily: 'Poppins_400Regular', fontSize: 12 },
+  reviewActions: { flexDirection: 'row', gap: 10 },
   muted: { color: '#A9D1CC', fontFamily: 'Poppins_400Regular', fontSize: 11 },
   preview: { width: '100%', height: 190, borderRadius: 8, backgroundColor: '#082F2C' },
   error: { color: '#F5D9A8', fontFamily: 'Poppins_400Regular', fontSize: 12 },

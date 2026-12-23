@@ -23,6 +23,11 @@ export interface VehicleRegistrationStatusResponse {
   has_document: boolean;
 }
 
+export interface VehicleRegistrationDocumentResponse {
+  url: string;
+  expires_in: number;
+}
+
 export interface VehicleRegistrationFields {
   plate_number: string;
   body_number: string;
@@ -59,6 +64,15 @@ function buildFormData(fields: VehicleRegistrationFields | VehicleRegistrationCh
 
 export async function getMyVehicleRegistration(): Promise<VehicleRegistrationStatusResponse> {
   const { data } = await authClient.get<VehicleRegistrationStatusResponse>('/vehicles/mine/registration');
+  return data;
+}
+
+export async function getVehicleRegistrationDocument(
+  vehicleId: number,
+): Promise<VehicleRegistrationDocumentResponse> {
+  const { data } = await authClient.get<VehicleRegistrationDocumentResponse>(
+    `/vehicles/${vehicleId}/registration-document`,
+  );
   return data;
 }
 
