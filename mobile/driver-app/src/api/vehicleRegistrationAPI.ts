@@ -1,6 +1,7 @@
 import { isAxiosError } from 'axios';
 
 import { authClient } from './authAPI';
+import { readableServerMessage } from '@/utils/serverErrorMessages';
 
 export type VehicleRegistrationStatus = 'pending' | 'verified' | 'rejected';
 
@@ -84,7 +85,7 @@ export async function resubmitMyVehicleRegistration(
 export function getVehicleRegistrationErrorMessage(error: unknown, fallback = 'Something went wrong. Please try again.') {
   if (isAxiosError(error)) {
     const message = error.response?.data?.error?.message;
-    if (typeof message === 'string' && message.trim()) return message;
+    if (typeof message === 'string' && message.trim()) return readableServerMessage(message);
     if (!error.response) return 'Could not connect. Check your connection and try again.';
   }
   return fallback;

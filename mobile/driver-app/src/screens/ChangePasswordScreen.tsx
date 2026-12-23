@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { changePassword, requestPasswordChangeOtp, verifyPasswordChangeOtp } from '@/api/profileAPI';
 import { useAuth } from '@/hooks/useAuth';
+import { readableServerField } from '@/utils/serverErrorMessages';
 
 const passwordRequirement = 'New password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.';
 const passwordPattern = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d).{8,}$/;
@@ -143,7 +144,7 @@ export default function ChangePasswordScreen() {
       const validationErrors = responseData?.error?.details;
       const validationMessage = Array.isArray(validationErrors)
         ? validationErrors.map((item: { field?: string; message?: string }) =>
-            [item.field, item.message].filter(Boolean).join(': '),
+            [readableServerField(item.field), item.message].filter(Boolean).join(': '),
           ).join('\n')
         : null;
       Alert.alert(

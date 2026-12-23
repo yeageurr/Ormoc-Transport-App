@@ -1,12 +1,16 @@
 import { Image } from 'expo-image';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
+import DateTimePicker, { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { isAxiosError } from 'axios';
+import ColorPicker, { HueSlider, Panel1 } from 'reanimated-color-picker';
 import { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -20,9 +24,9 @@ import {
   type VehicleRegistrationChanges,
   type VehicleRegistrationStatusResponse,
 } from '@/api/vehicleRegistrationAPI';
+import { readableServerField, readableServerMessage } from '@/utils/serverErrorMessages';
 
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024;
-const COLOR_SWATCHES = ['#FFFFFF', '#000000', '#FF0000', '#0000FF', '#FFFF00', '#808080', '#008000'];
 
 export interface RegistrationValues {
   plate_number: string;
@@ -59,6 +63,29 @@ function manilaDate(value: string): string {
 
 function manilaToday(): string {
   return new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function localNoonFromDateString(value: string): Date {
+  const [year, month, day] = value.split('-').map(Number);
+  return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
+function dateStringFromLocalDate(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function safePickerDate(value: string): Date {
+  const today = manilaToday();
+  const validValue = isCalendarDate(value) && value >= today ? value : today;
+  return localNoonFromDateString(validValue);
+}
+
+function pickerRgbHex(value: string): string {
+  const match = /^#?([0-9A-F]{6})(?:[0-9A-F]{2})?$/i.exec(value);
+  return match ? `#${match[1].toUpperCase()}` : '#000000';
 }
 
 export function getVehicleRegistrationFormValues(vehicle: VehicleRegistrationStatusResponse): RegistrationValues {
@@ -102,11 +129,57 @@ export default function VehicleRegistrationForm({
   const [busy, setBusy] = useState(false);
   const [needsStatusCheck, setNeedsStatusCheck] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
+  const [datePickerVisible, setDatePickerVisible] = useState(false);
+  const [dateDraft, setDateDraft] = useState<Date>(() => safePickerDate(values.registry_expiration));
+  const [colorPickerVisible, setColorPickerVisible] = useState(false);
+  const [colorDraft, setColorDraft] = useState(values.body_color.toUpperCase());
+  const [colorPickerSession, setColorPickerSession] = useState(0);
   const submitGuard = useRef(false);
 
   const setField = (key: keyof RegistrationValues, value: string) => {
     onValuesChange({ ...values, [key]: value });
     setFieldError(null);
+  };
+
+  const openExpiryPicker = () => {
+    const today = manilaToday();
+    const value = safePickerDate(values.registry_expiration);
+    const minimumDate = localNoonFromDateString(today);
+    if (Platform.OS === 'android') {
+      DateTimePickerAndroid.open({
+        value,
+        minimumDate,
+        mode: 'date',
+        onChange: (event, selectedDate) => {
+          if (event.type !== 'set' || !selectedDate) return;
+          const selected = dateStringFromLocalDate(selectedDate);
+          if (selected >= manilaToday()) setField('registry_expiration', selected);
+        },
+      });
+      return;
+    }
+    setDateDraft(value);
+    setDatePickerVisible(true);
+  };
+
+  const confirmExpiryDate = () => {
+    const selected = dateStringFromLocalDate(dateDraft);
+    if (selected >= manilaToday()) setField('registry_expiration', selected);
+    setDatePickerVisible(false);
+  };
+
+  const openColorPicker = () => {
+    setColorDraft(values.body_color.toUpperCase());
+    setColorPickerSession((current) => current + 1);
+    setColorPickerVisible(true);
+  };
+
+  const confirmColor = () => {
+    const selected = pickerRgbHex(colorDraft);
+    if (/^#[0-9A-F]{6}$/.test(selected) && selected.toUpperCase() !== values.body_color.toUpperCase()) {
+      setField('body_color', selected);
+    }
+    setColorPickerVisible(false);
   };
 
   const pickDocument = async (fromCamera: boolean) => {
@@ -242,7 +315,18 @@ export default function VehicleRegistrationForm({
       } else if (status === 503) {
         setRequestError('Document storage is unavailable right now. Please try again later.');
       } else if (status === 422) {
-        setRequestError('Please check the vehicle details and photo, then try again.');
+        const details = isAxiosError(error) ? error.response?.data?.error?.details : null;
+        const validationMessages = Array.isArray(details)
+          ? details.flatMap((detail: { field?: unknown; message?: unknown }) => {
+            if (typeof detail.message !== 'string' || !detail.message.trim()) return [];
+            const message = readableServerMessage(detail.message);
+            const fieldLabel = readableServerField(detail.field);
+            return [fieldLabel && !message.toLowerCase().startsWith(fieldLabel.toLowerCase())
+              ? `${fieldLabel}: ${message}`
+              : message];
+          })
+          : [];
+        setRequestError(validationMessages.join('\n') || 'Please check the vehicle details and photo, then try again.');
       } else {
         setRequestError(getVehicleRegistrationErrorMessage(error, 'Could not submit the registration. Check your connection and try again.'));
         if (isNetworkFailure(error)) {
@@ -256,10 +340,6 @@ export default function VehicleRegistrationForm({
     }
   };
 
-  const colors = COLOR_SWATCHES.includes(values.body_color.toUpperCase())
-    ? COLOR_SWATCHES
-    : [...COLOR_SWATCHES, values.body_color.toUpperCase()];
-
   return (
     <View style={styles.form}>
       <Text style={styles.heading}>{rejectedVehicle ? 'Resubmit vehicle registration' : 'Register a vehicle'}</Text>
@@ -267,27 +347,18 @@ export default function VehicleRegistrationForm({
       <Field label="Plate number" value={values.plate_number} onChangeText={(value) => setField('plate_number', value)} maxLength={8} />
       <Field label="Body number" value={values.body_number} onChangeText={(value) => setField('body_number', value)} maxLength={10} />
       <Text style={styles.label}>Body color</Text>
-      <View style={styles.swatches}>
-        {colors.map((color) => (
-          <Pressable
-            key={color}
-            accessibilityRole="button"
-            accessibilityLabel={`Body color ${color}`}
-            accessibilityState={{ selected: values.body_color.toUpperCase() === color }}
-            onPress={() => setField('body_color', color)}
-            style={[styles.swatch, { backgroundColor: color }, values.body_color.toUpperCase() === color && styles.selectedSwatch]}
-          />
-        ))}
-      </View>
-      <Text style={styles.muted}>{values.body_color.toUpperCase()}</Text>
+      <Pressable accessibilityRole="button" onPress={openColorPicker} style={styles.colorButton}>
+        <View style={[styles.colorPreview, { backgroundColor: values.body_color }]} />
+        <Text style={styles.buttonText}>Choose color</Text>
+        <Text style={styles.muted}>{values.body_color.toUpperCase()}</Text>
+      </Pressable>
       <Field label="Vehicle type" value={values.vehicle_type} onChangeText={(value) => setField('vehicle_type', value)} maxLength={50} />
-      <Field
-        label="Registry expiry (YYYY-MM-DD)"
-        value={values.registry_expiration}
-        onChangeText={(value) => setField('registry_expiration', value)}
-        maxLength={10}
-        placeholder="2030-01-29"
-      />
+      <View style={styles.field}>
+        <Text style={styles.label}>Registry expiry</Text>
+        <Pressable accessibilityRole="button" onPress={openExpiryPicker} style={styles.input}>
+          <Text style={styles.dateText}>{values.registry_expiration || 'Choose a date'}</Text>
+        </Pressable>
+      </View>
       <Text style={styles.muted}>The expiry date is interpreted in Philippine time.</Text>
       <Text style={styles.label}>OR/CR photo (JPEG or PNG, up to 5 MiB)</Text>
       <Pressable accessibilityRole="button" disabled={busy} onPress={openPhotoChoices} style={styles.secondaryButton}>
@@ -307,6 +378,70 @@ export default function VehicleRegistrationForm({
       <Pressable accessibilityRole="button" disabled={busy} onPress={onCancel} style={styles.cancel}>
         <Text style={styles.cancelText}>Cancel</Text>
       </Pressable>
+      {Platform.OS === 'ios' ? (
+        <Modal
+          visible={datePickerVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setDatePickerVisible(false)}
+        >
+          <View style={styles.modalBackdrop}>
+            <View style={styles.dateModal}>
+              <Text style={styles.modalTitle}>Registry expiry</Text>
+              <DateTimePicker
+                value={dateDraft}
+                mode="date"
+                display="spinner"
+                minimumDate={localNoonFromDateString(manilaToday())}
+                onChange={(_event, selectedDate) => {
+                  if (selectedDate) setDateDraft(selectedDate);
+                }}
+              />
+              <View style={styles.modalActions}>
+                <Pressable accessibilityRole="button" onPress={() => setDatePickerVisible(false)} style={styles.modalAction}>
+                  <Text style={styles.cancelText}>Cancel</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" onPress={confirmExpiryDate} style={styles.modalAction}>
+                  <Text style={styles.modalConfirmText}>Confirm</Text>
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
+      <Modal
+        visible={colorPickerVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setColorPickerVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.colorModal}>
+            <Text style={styles.modalTitle}>Choose body color</Text>
+            <ColorPicker
+              key={`${colorPickerSession}:${values.body_color.toUpperCase()}`}
+              value={colorDraft}
+              onChangeJS={({ hex }) => setColorDraft(pickerRgbHex(hex))}
+              style={styles.colorPicker}
+            >
+              <Panel1 style={styles.colorPanel} />
+              <HueSlider style={styles.hueSlider} />
+            </ColorPicker>
+            <View style={styles.colorPreviewRow}>
+              <View style={[styles.largeColorPreview, { backgroundColor: colorDraft }]} />
+              <Text style={styles.previewHex}>{pickerRgbHex(colorDraft)}</Text>
+            </View>
+            <View style={styles.modalActions}>
+              <Pressable accessibilityRole="button" onPress={() => setColorPickerVisible(false)} style={styles.modalAction}>
+                <Text style={styles.cancelText}>Cancel</Text>
+              </Pressable>
+              <Pressable accessibilityRole="button" onPress={confirmColor} style={styles.modalAction}>
+                <Text style={styles.modalConfirmText}>Confirm</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -347,9 +482,22 @@ const styles = StyleSheet.create({
   field: { gap: 5 },
   label: { color: '#FFFFFF', fontFamily: 'Poppins_500Medium', fontSize: 12 },
   input: { minHeight: 42, borderWidth: 1, borderColor: '#25877D', borderRadius: 8, paddingHorizontal: 10, color: '#FFFFFF', fontFamily: 'Poppins_400Regular', backgroundColor: '#082F2C' },
-  swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  swatch: { width: 32, height: 32, borderRadius: 8, borderWidth: 1, borderColor: '#A9D1CC' },
-  selectedSwatch: { borderWidth: 3, borderColor: '#2DD4BF' },
+  colorButton: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderColor: '#25877D', borderRadius: 8, backgroundColor: '#082F2C', paddingHorizontal: 10 },
+  colorPreview: { width: 26, height: 26, borderRadius: 6, borderWidth: 1, borderColor: '#A9D1CC' },
+  dateText: { color: '#FFFFFF', fontFamily: 'Poppins_400Regular' },
+  modalBackdrop: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#00000099', padding: 20 },
+  dateModal: { width: '100%', maxWidth: 390, borderRadius: 14, backgroundColor: '#063B37', padding: 16 },
+  colorModal: { width: '100%', maxWidth: 390, borderRadius: 14, backgroundColor: '#063B37', padding: 16, gap: 12 },
+  modalTitle: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold', fontSize: 16 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 12, marginTop: 8 },
+  modalAction: { minWidth: 84, alignItems: 'center', justifyContent: 'center', borderRadius: 8, backgroundColor: '#0C5C55', paddingHorizontal: 14, paddingVertical: 10 },
+  modalConfirmText: { color: '#FFFFFF', fontFamily: 'Poppins_600SemiBold' },
+  colorPicker: { gap: 12 },
+  colorPanel: { height: 210, borderRadius: 8 },
+  hueSlider: { height: 34, borderRadius: 8 },
+  colorPreviewRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  largeColorPreview: { width: 40, height: 40, borderRadius: 8, borderWidth: 1, borderColor: '#A9D1CC' },
+  previewHex: { color: '#FFFFFF', fontFamily: 'Poppins_500Medium' },
   muted: { color: '#A9D1CC', fontFamily: 'Poppins_400Regular', fontSize: 11 },
   preview: { width: '100%', height: 190, borderRadius: 8, backgroundColor: '#082F2C' },
   error: { color: '#F5D9A8', fontFamily: 'Poppins_400Regular', fontSize: 12 },
