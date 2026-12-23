@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
@@ -14,6 +15,10 @@ from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.schemas.auth import DriverRegistrationRequest
 from app.services.account_service import generate_account_code, generate_driver_id
+from app.services import license_photo_storage
+
+
+logger = logging.getLogger(__name__)
 
 
 PH_TIMEZONE = ZoneInfo("Asia/Manila")
@@ -92,7 +97,21 @@ def _duplicate_field(
   return None
 
 
-def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
+def _discard_uploaded_license_photo(path: str | None) -> None:
+  if path is None:
+    return
+  try:
+    license_photo_storage.delete_license_photo(path)
+  except license_photo_storage.LicensePhotoStorageError as exc:
+    # Never log the object path, applicant details, or the provider response.
+    logger.error("License photo cleanup failed after registration error (%s)", type(exc).__name__)
+
+
+def register_driver(
+  db: Session,
+  payload: DriverRegistrationRequest,
+  license_photo: bytes | None = None,
+) -> User:
   if _license_expiry_date_in_ph(payload.license_expiry) < datetime.now(PH_TIMEZONE).date():
     raise HTTPException(
       status_code=422,
@@ -105,18 +124,31 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
 
   email = str(payload.email).strip().lower() if payload.email is not None else None
   username = payload.username or payload.contact_number
-  account = Account(
-    account_code=generate_account_code(db),
-    username=username,
-    email=email,
-    password_hash=hash_password(payload.password),
-    role=AccountRole.DRIVER,
-    status=AccountStatus.ACTIVE,
-    must_change_password=False,
-  )
-  db.add(account)
+  photo_path = None
+  if license_photo is not None:
+    photo_path = license_photo_storage.new_license_photo_path()
+    try:
+      license_photo_storage.upload_license_photo(photo_path, license_photo)
+    except license_photo_storage.LicensePhotoStorageError as exc:
+      db.rollback()
+      # A provider may have stored the object even when its response was lost.
+      _discard_uploaded_license_photo(photo_path)
+      raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="License photo storage is unavailable.",
+      ) from exc
 
   try:
+    account = Account(
+      account_code=generate_account_code(db),
+      username=username,
+      email=email,
+      password_hash=hash_password(payload.password),
+      role=AccountRole.DRIVER,
+      status=AccountStatus.ACTIVE,
+      must_change_password=False,
+    )
+    db.add(account)
     db.flush()
     driver = User(
       driver_id=generate_driver_id(db),
@@ -129,6 +161,7 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
       license_expiry=payload.license_expiry,
       application_status="pending",
       submitted_at=datetime.now(timezone.utc),
+      license_photo_path=photo_path,
     )
     db.add(driver)
     db.flush()
@@ -147,6 +180,7 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
     return driver
   except IntegrityError as exc:
     db.rollback()
+    _discard_uploaded_license_photo(photo_path)
     duplicate_field = _duplicate_field(db, payload)
     if duplicate_field:
       _raise_duplicate(duplicate_field)
@@ -154,3 +188,7 @@ def register_driver(db: Session, payload: DriverRegistrationRequest) -> User:
       status_code=status.HTTP_409_CONFLICT,
       detail="Registration could not be completed because of a conflicting record.",
     ) from exc
+  except Exception:
+    db.rollback()
+    _discard_uploaded_license_photo(photo_path)
+    raise

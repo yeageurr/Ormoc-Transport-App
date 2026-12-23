@@ -8,6 +8,7 @@ from app.routers import auth, accounts, vehicles, trips, gps, geofence, notifica
 from app.websocket import ws_router
 from app.core.exceptions import register_exception_handlers
 from app.core.driver_registration_rate_limit import DriverRegistrationRateLimitMiddleware
+from app.core.registration_body_limit import RegistrationBodyLimitMiddleware
 from app.jobs.auto_end_trips import run_trip_auto_end_job
 from app.services.eta_service import initialize_eta_model
 
@@ -41,6 +42,9 @@ app = FastAPI(
   lifespan=lifespan,
 )
 
+# The limiter wraps the streaming body cap, so even oversized multipart tries
+# count toward the same per-IP registration limit. CORS stays outermost.
+app.add_middleware(RegistrationBodyLimitMiddleware)
 app.add_middleware(DriverRegistrationRateLimitMiddleware)
 app.add_middleware(
   CORSMiddleware,

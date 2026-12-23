@@ -16,6 +16,7 @@ from alembic.script import ScriptDirectory
 from app.core.driver_registration_rate_limit import (
   REGISTRATION_RATE_LIMIT_ATTEMPTS,
   REGISTRATION_RATE_LIMIT_WINDOW_SECONDS,
+  DRIVER_REGISTRATION_MULTIPART_PATH,
   DriverRegistrationRateLimitMiddleware,
   consume_registration_attempt,
   get_client_ip,
@@ -536,10 +537,12 @@ def test_registration_limiter_allows_configured_attempts_then_returns_retry_afte
 
 def test_cors_is_outermost_so_limiter_responses_get_cors_headers():
   from fastapi.middleware.cors import CORSMiddleware
+  from app.core.registration_body_limit import RegistrationBodyLimitMiddleware
   from app.main import app
 
   assert app.user_middleware[0].cls is CORSMiddleware
   assert app.user_middleware[1].cls is DriverRegistrationRateLimitMiddleware
+  assert app.user_middleware[2].cls is RegistrationBodyLimitMiddleware
 
 
 def test_stale_ip_entries_are_purged_and_window_rolls_forward():
@@ -554,3 +557,162 @@ def test_stale_ip_entries_are_purged_and_window_rolls_forward():
     now=REGISTRATION_RATE_LIMIT_WINDOW_SECONDS + 1,
   ) is None
   assert "stale-ip" not in _attempts_by_ip
+
+
+def test_registration_limiter_shares_counter_with_multipart_path_and_trailing_slash():
+  middleware = DriverRegistrationRateLimitMiddleware(FastAPI())
+  paths = ["/auth/register-driver"] * 5 + [DRIVER_REGISTRATION_MULTIPART_PATH]
+
+  async def call_next(_request):
+    return Response(status_code=422)
+
+  def dispatch(path):
+    scope = {
+      "type": "http",
+      "asgi": {"version": "3.0"},
+      "http_version": "1.1",
+      "method": "POST",
+      "scheme": "http",
+      "path": path,
+      "raw_path": path.encode(),
+      "query_string": b"",
+      "root_path": "",
+      "headers": [(b"x-forwarded-for", b"203.0.113.80")],
+      "client": ("10.0.0.5", 1234),
+      "server": ("test", 80),
+    }
+    return asyncio.run(middleware.dispatch(Request(scope), call_next))
+
+  for path in paths[:5]:
+    assert dispatch(path).status_code == 422
+  assert dispatch(paths[5]).status_code == 422
+  assert dispatch("/auth/register-driver").status_code == 429
+
+  reset_registration_rate_limit_state()
+  for _ in range(REGISTRATION_RATE_LIMIT_ATTEMPTS - 1):
+    assert dispatch("/auth/register-driver").status_code == 422
+  trailing = dispatch(f"{DRIVER_REGISTRATION_MULTIPART_PATH}/")
+  assert trailing.status_code == 422
+  assert dispatch(DRIVER_REGISTRATION_MULTIPART_PATH).status_code == 429
+
+
+@pytest.mark.parametrize("attempt_result", [422, 409, 503])
+def test_limiter_counts_invalid_duplicate_and_storage_failure_responses(attempt_result):
+  middleware = DriverRegistrationRateLimitMiddleware(FastAPI())
+  next_status = [201]
+
+  async def call_next(_request):
+    return Response(status_code=next_status[0])
+
+  def dispatch(path):
+    scope = {
+      "type": "http",
+      "asgi": {"version": "3.0"},
+      "http_version": "1.1",
+      "method": "POST",
+      "scheme": "http",
+      "path": path,
+      "raw_path": path.encode(),
+      "query_string": b"",
+      "root_path": "",
+      "headers": [(b"x-forwarded-for", b"203.0.113.90")],
+      "client": ("10.0.0.5", 1234),
+      "server": ("test", 80),
+    }
+    return asyncio.run(middleware.dispatch(Request(scope), call_next))
+
+  for _ in range(REGISTRATION_RATE_LIMIT_ATTEMPTS - 1):
+    assert dispatch("/auth/register-driver").status_code == 201
+  next_status[0] = attempt_result
+  assert dispatch(DRIVER_REGISTRATION_MULTIPART_PATH).status_code == attempt_result
+  next_status[0] = 201
+  assert dispatch("/auth/register-driver").status_code == 429
+
+
+def test_registration_with_photo_stores_only_private_path_and_uploads_jpeg(monkeypatch):
+  uploaded = []
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "new_license_photo_path",
+    lambda: "driver-applications/random.jpg",
+  )
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "upload_license_photo",
+    lambda path, content: uploaded.append((path, content)),
+  )
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "delete_license_photo",
+    lambda _path: None,
+  )
+  db = FakeSession()
+
+  driver = driver_registration.register_driver(db, _payload(), b"normalized-jpeg")
+
+  assert uploaded == [("driver-applications/random.jpg", b"normalized-jpeg")]
+  assert driver.license_photo_path == "driver-applications/random.jpg"
+  assert db.commit_count == 1
+  audit = next(value for value in db.added if isinstance(value, AuditLog))
+  assert audit.details == "Driver self-registration application submitted"
+  assert audit.context == {"account_id": 101, "user_id": 202}
+  assert "random.jpg" not in audit.details
+
+
+def test_photo_upload_failure_rolls_back_without_adding_registration_rows(monkeypatch):
+  deleted = []
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "new_license_photo_path",
+    lambda: "driver-applications/random.jpg",
+  )
+
+  def fail_upload(_path, _content):
+    raise driver_registration.license_photo_storage.LicensePhotoStorageError()
+
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_license_photo", fail_upload)
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "delete_license_photo",
+    lambda path: deleted.append(path),
+  )
+  db = FakeSession()
+
+  with pytest.raises(HTTPException) as raised:
+    driver_registration.register_driver(db, _payload(), b"normalized-jpeg")
+
+  assert raised.value.status_code == 503
+  assert db.added == []
+  assert db.commit_count == 0
+  assert db.rollback_count == 1
+  assert deleted == ["driver-applications/random.jpg"]
+
+
+def test_database_failure_after_photo_upload_rolls_back_and_deletes_object(monkeypatch):
+  uploaded = []
+  deleted = []
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "new_license_photo_path",
+    lambda: "driver-applications/random.jpg",
+  )
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "upload_license_photo",
+    lambda path, content: uploaded.append((path, content)),
+  )
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "delete_license_photo",
+    lambda path: deleted.append(path),
+  )
+  db = FakeSession(fail_on_flush=1)
+
+  with pytest.raises(HTTPException) as raised:
+    driver_registration.register_driver(db, _payload(), b"normalized-jpeg")
+
+  assert raised.value.status_code == 409
+  assert uploaded == [("driver-applications/random.jpg", b"normalized-jpeg")]
+  assert deleted == ["driver-applications/random.jpg"]
+  assert db.rollback_count == 1
+  assert db.commit_count == 0

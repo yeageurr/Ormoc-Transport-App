@@ -12,6 +12,10 @@ from starlette.responses import Response
 REGISTRATION_RATE_LIMIT_ATTEMPTS = 6
 REGISTRATION_RATE_LIMIT_WINDOW_SECONDS = 60 * 60
 DRIVER_REGISTRATION_PATH = "/auth/register-driver"
+DRIVER_REGISTRATION_MULTIPART_PATH = "/auth/register-driver-with-license-photo"
+DRIVER_REGISTRATION_PATHS = frozenset(
+  {DRIVER_REGISTRATION_PATH, DRIVER_REGISTRATION_MULTIPART_PATH}
+)
 
 _attempts_by_ip: dict[str, deque[float]] = {}
 _attempts_lock = Lock()
@@ -64,7 +68,7 @@ class DriverRegistrationRateLimitMiddleware(BaseHTTPMiddleware):
   ) -> Response:
     if (
       request.method == "POST"
-      and request.url.path.rstrip("/") == DRIVER_REGISTRATION_PATH
+      and request.url.path.rstrip("/") in DRIVER_REGISTRATION_PATHS
     ):
       retry_after = consume_registration_attempt(get_client_ip(request))
       if retry_after is not None:

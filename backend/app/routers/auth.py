@@ -5,7 +5,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
@@ -40,6 +42,12 @@ from app.services.email_service import EmailDeliveryError, send_email_verificati
 from app.services.sms_service import SmsDeliveryError, send_password_reset_sms, send_sms
 from app.services.account_activity_email import notify_password_changed
 from app.services.driver_registration import register_driver
+from app.services.license_photo_image import (
+  LicensePhotoInvalid,
+  LicensePhotoTooLarge,
+  MAX_LICENSE_PHOTO_BYTES,
+  normalize_license_photo,
+)
 
 router = APIRouter()
 PASSWORD_RECOVERY_ROLES = (AccountRole.DRIVER, AccountRole.ADMIN)
@@ -141,6 +149,68 @@ def register_driver_account(
   db: Session = Depends(get_db),
 ):
   driver = register_driver(db, payload)
+  return DriverRegistrationResponse(
+    driver_id=driver.driver_id,
+    application_status=driver.application_status,
+  )
+
+
+@router.post(
+  "/register-driver-with-license-photo",
+  response_model=DriverRegistrationResponse,
+  status_code=status.HTTP_201_CREATED,
+)
+def register_driver_account_with_license_photo(
+  first_name: str = Form(),
+  last_name: str = Form(),
+  contact_number: str = Form(),
+  license_num: str = Form(),
+  license_expiry: datetime = Form(),
+  password: str = Form(),
+  username: str | None = Form(default=None),
+  email: str | None = Form(default=None),
+  license_photo: UploadFile | None = File(default=None),
+  db: Session = Depends(get_db),
+):
+  """Register a driver from multipart form data with an optional license photo."""
+  try:
+    payload = DriverRegistrationRequest(
+      first_name=first_name,
+      last_name=last_name,
+      contact_number=contact_number,
+      username=username,
+      email=email,
+      license_num=license_num,
+      license_expiry=license_expiry,
+      password=password,
+    )
+  except ValidationError as exc:
+    raise RequestValidationError(exc.errors()) from exc
+
+  normalized_photo = None
+  if license_photo is not None:
+    try:
+      source = license_photo.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
+      if len(source) > MAX_LICENSE_PHOTO_BYTES:
+        raise HTTPException(
+          status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+          detail="License photo must be 5 MiB or smaller.",
+        )
+      normalized_photo = normalize_license_photo(source)
+    except LicensePhotoTooLarge as exc:
+      raise HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=str(exc),
+      ) from exc
+    except LicensePhotoInvalid as exc:
+      raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=str(exc),
+      ) from exc
+    finally:
+      license_photo.file.close()
+
+  driver = register_driver(db, payload, license_photo=normalized_photo)
   return DriverRegistrationResponse(
     driver_id=driver.driver_id,
     application_status=driver.application_status,
