@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
-import { approveDriverApplication, getDriverApplication, rejectDriverApplication } from "../../api/driverApplicationsAPI";
+import {
+  approveDriverApplication,
+  getDriverApplication,
+  getDriverApplicationLicensePhotoUrl,
+  rejectDriverApplication,
+} from "../../api/driverApplicationsAPI";
 
 function formatDateTime(value) {
   if (!value) return "—";
@@ -51,6 +56,38 @@ export default function DriverApplicationReviewModal({ userId, onClose, onRefres
   const [reason, setReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const requestCounter = useRef(0);
+  const photoRequestCounter = useRef(0);
+  const photoRequestInFlight = useRef(false);
+  const [photo, setPhoto] = useState({ userId, phase: "idle", url: "", message: "" });
+  const currentPhoto = photo.userId === userId
+    ? photo
+    : { userId, phase: "idle", url: "", message: "" };
+
+  const clearPhoto = useCallback(() => {
+    photoRequestCounter.current += 1;
+    photoRequestInFlight.current = false;
+    setPhoto({ userId, phase: "idle", url: "", message: "" });
+  }, [userId]);
+
+  const closeModal = useCallback(() => {
+    clearPhoto();
+    onClose();
+  }, [clearPhoto, onClose]);
+
+  useEffect(() => {
+    const requestId = ++photoRequestCounter.current;
+    photoRequestInFlight.current = false;
+    const resetTimer = window.setTimeout(() => {
+      if (photoRequestCounter.current === requestId) {
+        setPhoto({ userId, phase: "idle", url: "", message: "" });
+      }
+    }, 0);
+    return () => {
+      window.clearTimeout(resetTimer);
+      photoRequestCounter.current += 1;
+      photoRequestInFlight.current = false;
+    };
+  }, [userId]);
 
   const loadDetail = useCallback(async () => {
     const requestId = requestCounter.current + 1;
@@ -67,6 +104,56 @@ export default function DriverApplicationReviewModal({ userId, onClose, onRefres
     }
   }, [userId]);
 
+  const requestLicensePhoto = useCallback(async () => {
+    if (photoRequestInFlight.current) return;
+    photoRequestInFlight.current = true;
+    const requestId = photoRequestCounter.current + 1;
+    photoRequestCounter.current = requestId;
+    setPhoto({ userId, phase: "url-loading", url: "", message: "" });
+    try {
+      const data = await getDriverApplicationLicensePhotoUrl(userId);
+      if (photoRequestCounter.current === requestId) {
+        if (typeof data?.url !== "string" || !data.url) {
+          setPhoto({
+            userId,
+            phase: "error",
+            url: "",
+            message: "Could not load the license photo. Please try again.",
+          });
+        } else {
+          setPhoto({ userId, phase: "image-loading", url: data.url, message: "" });
+        }
+      }
+    } catch (error) {
+      if (photoRequestCounter.current === requestId) {
+        const message = error?.status === 404
+          ? "The license photo is no longer available."
+          : error?.status === 503
+            ? "License photo storage is temporarily unavailable."
+            : "Could not load the license photo. Please try again.";
+        setPhoto({ userId, phase: "error", url: "", message });
+      }
+    } finally {
+      if (photoRequestCounter.current === requestId) photoRequestInFlight.current = false;
+    }
+  }, [userId]);
+
+  const handlePhotoLoaded = () => {
+    setPhoto((current) => current.userId === userId
+      ? { ...current, phase: "loaded" }
+      : current);
+  };
+
+  const handlePhotoFailed = () => {
+    photoRequestCounter.current += 1;
+    setPhoto({
+      userId,
+      phase: "error",
+      url: "",
+      message: "Could not load the license photo. The link may have expired. Request a new link to try again.",
+    });
+  };
+
   useEffect(() => {
     const timer = window.setTimeout(loadDetail, 0);
     return () => {
@@ -76,10 +163,10 @@ export default function DriverApplicationReviewModal({ userId, onClose, onRefres
   }, [loadDetail]);
 
   useEffect(() => {
-    const handleKeyDown = (event) => { if (event.key === "Escape" && !isSubmitting) onClose(); };
+    const handleKeyDown = (event) => { if (event.key === "Escape" && !isSubmitting) closeModal(); };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, isSubmitting]);
+  }, [closeModal, isSubmitting]);
 
   const handleAction = async (type) => {
     if (isSubmitting || application?.application_status !== "pending") return;
@@ -112,11 +199,11 @@ export default function DriverApplicationReviewModal({ userId, onClose, onRefres
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#173b4e]/45 p-3 sm:p-5" onMouseDown={(event) => event.target === event.currentTarget && !isSubmitting && onClose()}>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-[#173b4e]/45 p-3 sm:p-5" onMouseDown={(event) => event.target === event.currentTarget && !isSubmitting && closeModal()}>
       <section role="dialog" aria-modal="true" aria-labelledby="driver-application-title" className="max-h-[90vh] w-full max-w-[720px] overflow-y-auto rounded-xl border border-[#d4e4eb] bg-[#f5fbff] shadow-[0_18px_55px_rgba(10,44,63,0.24)]">
         <header className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-[#d4e4eb] bg-[#f5fbff] px-4 py-3 sm:px-5">
           <div className="min-w-0"><h2 id="driver-application-title" className="m-0 text-lg font-semibold text-[#173b4e]">Driver application</h2>{application?.driver_id && <p className="m-0 mt-0.5 text-sm font-medium text-[#526f7e]">{application.driver_id}</p>}</div>
-          <button type="button" onClick={onClose} disabled={isSubmitting} aria-label="Close driver application" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#52636b] hover:bg-[#e5f2f7] disabled:opacity-50"><X size={19} /></button>
+          <button type="button" onClick={closeModal} disabled={isSubmitting} aria-label="Close driver application" className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[#52636b] hover:bg-[#e5f2f7] disabled:opacity-50"><X size={19} /></button>
         </header>
 
         <div className="px-4 py-4 sm:px-5">
@@ -135,13 +222,26 @@ export default function DriverApplicationReviewModal({ userId, onClose, onRefres
               {application.rejection_reason && <InfoPair label="Rejection reason" value={application.rejection_reason} multiline />}
             </dl>
 
+            <section aria-label="License photo" className="mt-4 rounded-md border border-[#dce8ed] bg-white p-3 sm:p-4">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <h3 className="m-0 text-sm font-semibold text-[#244659]">License photo</h3>
+                {application.has_license_photo && <button
+                  type="button"
+                  onClick={requestLicensePhoto}
+                  disabled={currentPhoto.phase === "url-loading"}
+                  className="rounded-md border border-[#c5d9e2] bg-white px-3 py-1.5 text-xs font-medium text-[#17658c] hover:bg-[#eef8ff] disabled:opacity-50"
+                >{currentPhoto.phase === "idle" ? "View license photo" : currentPhoto.phase === "url-loading" ? "Requesting link…" : "Request a new link"}</button>}
+              </div>
+              {!application.has_license_photo ? <p className="m-0 text-sm text-[#718792]">No license photo</p> : currentPhoto.phase === "url-loading" ? <p role="status" className="m-0 py-6 text-center text-sm text-[#718792]">Loading photo link…</p> : currentPhoto.phase === "image-loading" || currentPhoto.phase === "loaded" ? <div className="max-h-[30vh] overflow-auto text-center">{currentPhoto.phase === "image-loading" && <p role="status" className="m-0 py-2 text-sm text-[#718792]">Loading license photo…</p>}<img src={currentPhoto.url} alt={`License photo for ${application.driver_id}`} onLoad={handlePhotoLoaded} onError={handlePhotoFailed} className="mx-auto max-h-[30vh] max-w-full rounded border border-[#dce8ed] object-contain" /></div> : currentPhoto.phase === "error" ? <p role="alert" className="m-0 text-sm text-rose-700">{currentPhoto.message}</p> : null}
+            </section>
+
             {actionError && <p role="alert" className="mb-3 mt-4 text-sm text-rose-700">{actionError}</p>}
             {application.application_status === "pending" && <div className="mt-5 border-t border-[#d4e4eb] pt-4">
               {action === "approve" ? <div className="rounded-md border border-[#c8e5d4] bg-[#eef9f2] p-3"><p className="m-0 text-sm font-medium text-[#315f43]">Approve this driver application?</p><div className="mt-3 flex justify-end gap-2"><button type="button" disabled={isSubmitting} onClick={() => { setAction(null); setActionError(""); }} className="rounded-md border border-[#becbd1] bg-white px-3 py-2 text-xs text-[#34515f] disabled:opacity-50">Cancel</button><button type="button" disabled={isSubmitting} onClick={() => handleAction("approve")} className="inline-flex items-center gap-1.5 rounded-md bg-[#16864b] px-3 py-2 text-xs font-semibold text-white hover:bg-[#116b3c] disabled:opacity-50">{isSubmitting ? "Approving…" : <><Check size={14} />Confirm approval</>}</button></div></div> : action === "reject" ? <form onSubmit={(event) => { event.preventDefault(); handleAction("reject"); }} className="rounded-md border border-[#e7d1d1] bg-white p-3"><label htmlFor="application-rejection-reason" className="mb-1.5 block text-sm font-medium text-[#29485a]">Rejection reason</label><textarea id="application-rejection-reason" value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={4} disabled={isSubmitting} className="w-full resize-y rounded-md border border-[#becbd1] px-3 py-2 text-sm text-[#243d48] outline-none focus:border-[#168dff] disabled:bg-[#f2f6f8]" /><div className="mt-1 flex items-center justify-between gap-2"><span className="text-xs text-[#718792]">{reason.length}/500</span><div className="flex gap-2"><button type="button" disabled={isSubmitting} onClick={() => { setAction(null); setActionError(""); }} className="rounded-md border border-[#becbd1] bg-white px-3 py-2 text-xs text-[#34515f] disabled:opacity-50">Cancel</button><button type="submit" disabled={isSubmitting || !reason.trim()} className="rounded-md bg-[#c1363b] px-3 py-2 text-xs font-semibold text-white hover:bg-[#a92d32] disabled:opacity-50">{isSubmitting ? "Rejecting…" : "Submit rejection"}</button></div></div></form> : <div className="flex justify-end gap-2"><button type="button" disabled={isSubmitting} onClick={() => { setReason(""); setActionError(""); setAction("reject"); }} className="rounded-md border border-[#d9b7b7] bg-white px-3 py-2 text-xs font-semibold text-[#a33a3a] hover:bg-[#fff0f0] disabled:opacity-50">Reject</button><button type="button" disabled={isSubmitting} onClick={() => { setActionError(""); setAction("approve"); }} className="rounded-md bg-[#16864b] px-3 py-2 text-xs font-semibold text-white hover:bg-[#116b3c] disabled:opacity-50">Approve</button></div>}
             </div>}
           </> : <p className="py-8 text-center text-sm text-[#718792]">Application details are unavailable.</p>}
         </div>
-        <footer className="flex justify-end border-t border-[#d4e4eb] bg-white px-4 py-2.5 sm:px-5"><button type="button" onClick={onClose} disabled={isSubmitting} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#aebfc7] bg-white px-4 text-[13px] font-medium text-[#29485a] hover:bg-[#f4f8fa] disabled:opacity-50">Close</button></footer>
+        <footer className="flex justify-end border-t border-[#d4e4eb] bg-white px-4 py-2.5 sm:px-5"><button type="button" onClick={closeModal} disabled={isSubmitting} className="inline-flex min-h-9 items-center justify-center rounded-md border border-[#aebfc7] bg-white px-4 text-[13px] font-medium text-[#29485a] hover:bg-[#f4f8fa] disabled:opacity-50">Close</button></footer>
       </section>
     </div>
   );
