@@ -24,6 +24,7 @@ from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.user import User
 from app.routers import accounts as accounts_router
+from app.routers import users as users_router
 from app.routers.driver_applications_admin import router as driver_applications_admin_router
 from app.schemas.driver_application_admin import DriverApplicationRejectRequest
 from app.schemas.user import DriverAdminResponse
@@ -39,6 +40,7 @@ from app.services.driver_applications_admin import (
   list_driver_applications,
   reject_driver_application,
 )
+from app.services import license_photo_storage
 from starlette.datastructures import QueryParams
 
 
@@ -51,6 +53,7 @@ actual_routes_app.include_router(
   driver_applications_admin_router,
   prefix="/admin/driver-applications",
 )
+actual_routes_app.include_router(users_router.router, prefix="/users")
 register_exception_handlers(actual_routes_app)
 
 
@@ -244,7 +247,7 @@ class FakeDB:
     self._snapshots.clear()
 
 
-def actual_route_request(method, path, *, db, account=None, json_body=None):
+def actual_route_request(method, path, *, db, account=None, json_body=None, form_body=None, files=None):
   """Call a registered route through ASGI while overriding all DB access."""
   original_overrides = actual_routes_app.dependency_overrides.copy()
   actual_routes_app.dependency_overrides[get_db] = lambda: db
@@ -254,11 +257,18 @@ def actual_route_request(method, path, *, db, account=None, json_body=None):
   async def send():
     transport = httpx.ASGITransport(app=actual_routes_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test.local") as client:
+      request_options = {}
+      if json_body is not None:
+        request_options["json"] = json_body
+      if form_body is not None:
+        request_options["data"] = form_body
+      if files is not None:
+        request_options["files"] = files
       return await client.request(
         method,
         path,
-        json=json_body,
         headers={"Authorization": "Bearer test-account-token"} if account is not None else None,
+        **request_options,
       )
 
   # This environment's AnyIO worker pool does not wake sync endpoints under
@@ -592,10 +602,84 @@ def test_list_and_detail_review_items_include_both_ids_and_only_review_fields():
     "last_followup_at", "reviewed_at", "rejection_reason",
   }
   assert set(listed.model_dump()) == expected
-  assert set(detail.model_dump()) == expected
+  assert set(detail.model_dump()) == expected | {"has_license_photo"}
   assert (listed.user_id, listed.driver_id) == (user.user_id, user.driver_id)
   assert (detail.user_id, detail.driver_id) == (user.user_id, user.driver_id)
+  assert detail.has_license_photo is False
   assert not {"password_hash", "access_token", "profile_photo_path", "license_photo_path"} & expected
+
+
+def test_admin_application_detail_reports_photo_presence_without_path(monkeypatch):
+  account, user = make_pair(user_id=72, status="rejected")
+  user.license_photo_path = "private/object/path.jpg"
+  detail = get_driver_application(FakeDB([(account, user)]), user.user_id)
+  assert detail.has_license_photo is True
+  assert "license_photo_path" not in detail.model_dump()
+
+
+def test_admin_license_photo_url_is_short_lived_and_no_store(monkeypatch):
+  admin, _ = make_pair(user_id=73, role=AccountRole.ADMIN)
+  _, user = make_pair(user_id=74, status="rejected")
+  user.license_photo_path = "private/opaque.jpg"
+  monkeypatch.setattr(
+    license_photo_storage,
+    "create_license_photo_signed_url",
+    lambda path, expires_in: "https://storage.invalid/signed" if (path, expires_in) == ("private/opaque.jpg", 60) else None,
+  )
+
+  response = actual_route_request(
+    "GET",
+    f"/admin/driver-applications/{user.user_id}/license-photo",
+    db=FakeDB([(admin, admin), (user.account, user)]),
+    account=admin,
+  )
+  assert response.status_code == 200
+  assert response.json() == {"url": "https://storage.invalid/signed", "expires_in": 60}
+  assert response.headers["cache-control"] == "no-store"
+
+
+def test_json_resubmit_route_returns_401_without_credentials_and_403_to_admin():
+  account, user = make_pair(user_id=75)
+  unauthenticated = actual_route_request(
+    "POST",
+    "/users/me/application/resubmit",
+    db=FakeDB([(account, user)]),
+    json_body={},
+  )
+  assert unauthenticated.status_code == 401
+
+  admin, _ = make_pair(user_id=76, role=AccountRole.ADMIN)
+  forbidden = actual_route_request(
+    "POST",
+    "/users/me/application/resubmit",
+    db=FakeDB([(admin, admin)]),
+    account=admin,
+    json_body={},
+  )
+  assert forbidden.status_code == 403
+
+
+def test_multipart_resubmit_route_returns_401_without_credentials_and_403_to_admin():
+  applicant_account, applicant = make_pair(user_id=78, status="rejected")
+  unauthenticated = actual_route_request(
+    "POST",
+    "/users/me/application/resubmit-with-license-photo",
+    db=FakeDB([(applicant_account, applicant)]),
+    form_body={"username": "sample.driver"},
+    files={"license_photo": ("photo.jpg", b"unused-fake-bytes", "image/jpeg")},
+  )
+  assert unauthenticated.status_code == 401
+
+  admin, _ = make_pair(user_id=79, role=AccountRole.ADMIN)
+  forbidden = actual_route_request(
+    "POST",
+    "/users/me/application/resubmit-with-license-photo",
+    db=FakeDB([(admin, admin)]),
+    account=admin,
+    form_body={"username": "sample.driver"},
+    files={"license_photo": ("photo.jpg", b"unused-fake-bytes", "image/jpeg")},
+  )
+  assert forbidden.status_code == 403
 
 
 def test_admin_users_list_response_adds_application_status_only_to_admin_schema():
@@ -725,6 +809,7 @@ def test_admin_endpoints_reject_unauthenticated_and_non_admin_requests():
   [
     ("GET", "/admin/driver-applications", None),
     ("GET", "/admin/driver-applications/41", None),
+    ("GET", "/admin/driver-applications/41/license-photo", None),
     ("POST", "/admin/driver-applications/41/approve", None),
     ("POST", "/admin/driver-applications/41/reject", {"reason": "Review reason"}),
   ],

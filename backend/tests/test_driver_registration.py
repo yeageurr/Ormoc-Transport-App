@@ -17,7 +17,9 @@ from app.core.driver_registration_rate_limit import (
   REGISTRATION_RATE_LIMIT_ATTEMPTS,
   REGISTRATION_RATE_LIMIT_WINDOW_SECONDS,
   DRIVER_REGISTRATION_MULTIPART_PATH,
+  DRIVER_APPLICATION_RESUBMIT_PATHS,
   DriverRegistrationRateLimitMiddleware,
+  consume_resubmit_attempt,
   consume_registration_attempt,
   get_client_ip,
   reset_registration_rate_limit_state,
@@ -557,6 +559,47 @@ def test_stale_ip_entries_are_purged_and_window_rolls_forward():
     now=REGISTRATION_RATE_LIMIT_WINDOW_SECONDS + 1,
   ) is None
   assert "stale-ip" not in _attempts_by_ip
+
+
+def test_resubmit_json_and_multipart_share_six_attempt_counter_separate_from_registration(monkeypatch):
+  middleware = DriverRegistrationRateLimitMiddleware(FastAPI())
+  monkeypatch.setattr("app.core.driver_registration_rate_limit.monotonic", lambda: 100.0)
+
+  async def call_next(_request):
+    return Response(status_code=200)
+
+  def dispatch(path):
+    scope = {
+      "type": "http",
+      "asgi": {"version": "3.0"},
+      "http_version": "1.1",
+      "method": "POST",
+      "scheme": "http",
+      "path": path,
+      "raw_path": path.encode(),
+      "query_string": b"",
+      "root_path": "",
+      "headers": [(b"x-forwarded-for", b"203.0.113.140")],
+      "client": ("10.0.0.5", 1234),
+      "server": ("test", 80),
+    }
+    return asyncio.run(middleware.dispatch(Request(scope), call_next))
+
+  paths = [
+    "/users/me/application/resubmit",
+    "/users/me/application/resubmit-with-license-photo/",
+  ] * 3
+  assert all(dispatch(path).status_code == 200 for path in paths)
+  denied = dispatch("/users/me/application/resubmit")
+  assert denied.status_code == 429
+  assert denied.headers["retry-after"] == str(REGISTRATION_RATE_LIMIT_WINDOW_SECONDS)
+  assert consume_registration_attempt("203.0.113.140", now=100) is None
+  assert DRIVER_APPLICATION_RESUBMIT_PATHS == frozenset(
+    {
+      "/users/me/application/resubmit",
+      "/users/me/application/resubmit-with-license-photo",
+    }
+  )
 
 
 def test_registration_limiter_shares_counter_with_multipart_path_and_trailing_slash():

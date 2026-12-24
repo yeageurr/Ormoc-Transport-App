@@ -10,6 +10,7 @@ from starlette.datastructures import UploadFile
 
 from app.core.registration_body_limit import (
   MAX_REGISTRATION_REQUEST_BYTES,
+  MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH,
   MULTIPART_DRIVER_REGISTRATION_PATH,
   RegistrationBodyLimitMiddleware,
 )
@@ -241,7 +242,11 @@ def test_invalid_and_oversized_photos_never_call_registration(monkeypatch):
   assert calls == []
 
 
-def test_request_cap_rejects_stream_without_content_length_before_body_finishes():
+@pytest.mark.parametrize(
+  "path",
+  [MULTIPART_DRIVER_REGISTRATION_PATH, MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH],
+)
+def test_request_cap_rejects_stream_without_content_length_before_body_finishes(path):
   total_chunks = 10
   state = {"received": 0, "completed": False}
   sent = []
@@ -258,7 +263,7 @@ def test_request_cap_rejects_stream_without_content_length_before_body_finishes(
   scope = {
     "type": "http",
     "method": "POST",
-    "path": f"{MULTIPART_DRIVER_REGISTRATION_PATH}/",
+    "path": f"{path}/",
     "headers": [(b"content-type", b"multipart/form-data; boundary=test")],
   }
 

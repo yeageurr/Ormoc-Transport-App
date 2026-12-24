@@ -1,14 +1,16 @@
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from pydantic import ValidationError
 
-from app.core.permissions import require_approved_account, require_approved_driver, require_role
+from app.core.permissions import get_current_account, require_approved_account, require_approved_driver, require_role
 from app.enums import AccountRole, AccountStatus
 from app.models.account import Account
 from app.models.audit_log import AuditLog
@@ -23,6 +25,8 @@ from app.services.driver_application_resubmit import (
   build_resubmit_claim_statement,
   resubmit_driver_application,
 )
+from app.services import driver_application_resubmit as resubmit_service
+from app.services import license_photo_storage
 
 
 class FakeResult:
@@ -51,6 +55,13 @@ class FakeQuery:
       value = getattr(condition.right, "value", None)
       if self.model is User and column.key == "account_id" and value == self.db.account.account_id:
         return self.db.driver
+      if (
+        self.model is User
+        and column.key == "user_id"
+        and value == self.db.driver.user_id
+        and getattr(getattr(condition, "operator", None), "__name__", "") == "eq"
+      ):
+        return self.db.driver
       if column.key not in {"username", "contact_number", "license_num", "email"}:
         continue
       if is_lower and value is not None:
@@ -71,7 +82,16 @@ class FakeQuery:
 
 
 class FakeSession:
-  def __init__(self, status="rejected", username=None, fail_commit=False, claim_returns_none=False):
+  def __init__(
+    self,
+    status="rejected",
+    username=None,
+    fail_commit=False,
+    claim_returns_none=False,
+    license_photo_path=None,
+    saved_commit_then_error=False,
+    stale_photo_path=None,
+  ):
     now = datetime(2026, 12, 17, 4, 0, tzinfo=timezone.utc)
     self.account = SimpleNamespace(
       account_id=22,
@@ -98,12 +118,15 @@ class FakeSession:
       rejection_reason="Original rejection reason",
       reviewed_by=77,
       reviewed_at=now,
+      license_photo_path=license_photo_path,
     )
     self.database_now = datetime(2026, 12, 17, 5, 0, tzinfo=timezone.utc)
     self.conflicts = {}
     self.conflicts_after_rollback = None
     self.fail_commit = fail_commit
     self.claim_returns_none = claim_returns_none
+    self.saved_commit_then_error = saved_commit_then_error
+    self.stale_photo_path = stale_photo_path
     self.claim_statements = []
     self.statements = []
     self.added = []
@@ -122,7 +145,13 @@ class FakeSession:
     self.statements.append(statement)
     if getattr(statement, "_returning", ()):
       self.claim_statements.append(statement)
-      if self.claim_returns_none or self.driver.application_status != "rejected":
+      if self.stale_photo_path is not None:
+        self.driver.license_photo_path = self.stale_photo_path
+      if (
+        self.claim_returns_none
+        or self.driver.application_status != "rejected"
+        or self.driver.license_photo_path != self._initial_driver["license_photo_path"]
+      ):
         return FakeResult(None)
       self._apply_values(self.driver, statement)
       return FakeResult(self.driver.user_id)
@@ -146,9 +175,14 @@ class FakeSession:
     self.commit_count += 1
     if self.fail_commit:
       raise IntegrityError("resubmit", {}, ValueError("simulated unique conflict"))
+    if self.saved_commit_then_error:
+      raise RuntimeError("simulated uncertain commit")
 
   def rollback(self):
     self.rollback_count += 1
+    if self.saved_commit_then_error and self.commit_count:
+      self.added.clear()
+      return
     vars(self.driver).clear()
     vars(self.driver).update(deepcopy(self._initial_driver))
     vars(self.account).clear()
@@ -162,8 +196,8 @@ def _payload(**values):
   return DriverApplicationResubmitRequest(**values)
 
 
-def _resubmit(db, payload=None):
-  return resubmit_driver_application(db, db.account, payload or _payload())
+def _resubmit(db, payload=None, license_photo=None):
+  return resubmit_driver_application(db, db.account, payload or _payload(), license_photo=license_photo)
 
 
 def _assert_pending_response(response):
@@ -558,14 +592,164 @@ def test_audit_uses_driver_account_and_contains_no_personal_text():
     assert personal_value not in serialized_audit
 
 
-def test_claim_statement_is_guarded_and_returns_user_id():
-  statement = build_resubmit_claim_statement(33)
+def test_claim_statement_is_guarded_by_status_and_old_photo_path():
+  statement = build_resubmit_claim_statement(33, "old/private/path.jpg")
   sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
 
   assert "UPDATE users" in sql
   assert "application_status = 'rejected'" in sql
   assert "RETURNING users.user_id" in sql
   assert "submitted_at=now()" in sql.replace(" ", "")
+  assert "license_photo_path = 'old/private/path.jpg'" in sql
+
+
+def test_claim_statement_uses_null_safe_old_photo_condition():
+  statement = build_resubmit_claim_statement(33, None)
+  sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+  assert "license_photo_path IS NULL" in sql
+
+
+def _fake_photo_storage(monkeypatch, *, upload_error=None, delete_error=None):
+  calls = {"uploads": [], "deletes": []}
+  monkeypatch.setattr(license_photo_storage, "new_license_photo_path", lambda: "new/private/photo.jpg")
+
+  def upload(path, content):
+    calls["uploads"].append((path, content))
+    if upload_error is not None:
+      raise upload_error
+
+  def delete(path):
+    calls["deletes"].append(path)
+    if delete_error is not None:
+      raise delete_error
+
+  monkeypatch.setattr(license_photo_storage, "upload_license_photo", upload)
+  monkeypatch.setattr(license_photo_storage, "delete_license_photo", delete)
+  return calls
+
+
+def test_photo_upload_failure_still_attempts_delete_and_returns_503(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch, upload_error=RuntimeError("private failure"))
+  db = FakeSession(license_photo_path="old/private/photo.jpg")
+
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, license_photo=b"normalized-jpeg")
+
+  assert caught.value.status_code == 503
+  assert calls["uploads"] == [("new/private/photo.jpg", b"normalized-jpeg")]
+  assert calls["deletes"] == ["new/private/photo.jpg"]
+  assert db.driver.license_photo_path == "old/private/photo.jpg"
+  assert db.driver.application_status == "rejected"
+
+
+def test_commit_error_with_saved_row_keeps_new_photo_and_returns_success(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/private/photo.jpg",
+    saved_commit_then_error=True,
+  )
+
+  class FreshSession:
+    def __enter__(self):
+      return db
+
+    def __exit__(self, *_args):
+      return False
+
+  monkeypatch.setattr(resubmit_service, "SessionLocal", FreshSession)
+  response = _resubmit(db, license_photo=b"new-jpeg")
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "new/private/photo.jpg"
+  assert calls["deletes"] == ["old/private/photo.jpg"]
+
+
+def test_commit_error_with_failed_fresh_read_keeps_new_photo_and_logs_only_class(monkeypatch, caplog):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/private/photo.jpg",
+    saved_commit_then_error=True,
+  )
+
+  def fail_session():
+    raise OSError("must not appear in log")
+
+  monkeypatch.setattr(resubmit_service, "SessionLocal", fail_session)
+  with pytest.raises(RuntimeError, match="uncertain commit"):
+    _resubmit(db, license_photo=b"new-jpeg")
+
+  assert db.driver.license_photo_path == "new/private/photo.jpg"
+  assert calls["deletes"] == []
+  assert "OSError" in caplog.text
+  assert "must not appear" not in caplog.text
+
+
+def test_stale_photo_path_claim_conflict_deletes_new_photo_and_keeps_old(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/private/photo.jpg",
+    stale_photo_path="concurrent/private/photo.jpg",
+  )
+
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, license_photo=b"new-jpeg")
+
+  assert caught.value.status_code == 409
+  assert db.driver.license_photo_path == "old/private/photo.jpg"
+  assert db.driver.application_status == "rejected"
+  assert db.driver.license_photo_path == "old/private/photo.jpg"
+  assert calls["deletes"] == ["new/private/photo.jpg"]
+
+
+def test_old_photo_delete_failure_after_commit_does_not_fail_resubmit(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch, delete_error=RuntimeError("old object inaccessible"))
+  db = FakeSession(license_photo_path="old/private/photo.jpg")
+
+  response = _resubmit(db, license_photo=b"new-jpeg")
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "new/private/photo.jpg"
+  assert calls["deletes"] == ["old/private/photo.jpg"]
+
+
+def test_json_resubmit_without_new_photo_keeps_existing_photo(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(license_photo_path="old/private/photo.jpg")
+
+  response = _resubmit(db)
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "old/private/photo.jpg"
+  assert calls["deletes"] == []
+
+
+def test_multipart_resubmit_without_file_keeps_existing_photo(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(license_photo_path="old/private/photo.jpg")
+
+  response = users_router.resubmit_my_application_with_license_photo(
+    payload=_payload(),
+    license_photo=None,
+    db=db,
+    current_driver=db.account,
+  )
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "old/private/photo.jpg"
+  assert calls["deletes"] == []
+
+
+@pytest.mark.parametrize("application_status", ["pending", "approved"])
+def test_non_rejected_photo_resubmit_is_refused_without_storage_upload(application_status, monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(status=application_status)
+
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, license_photo=b"new-jpeg")
+
+  assert caught.value.status_code == 409
+  assert calls["uploads"] == []
+  assert calls["deletes"] == []
 
 
 def test_resubmit_route_requires_driver_role_without_approved_gate():
@@ -578,12 +762,61 @@ def test_resubmit_route_requires_driver_role_without_approved_gate():
   )
   calls = [dependency.call for dependency in route.dependant.dependencies]
   role_dependency = next(call for call in calls if getattr(call, "_required_roles", None))
+  role_dep = next(dependency for dependency in route.dependant.dependencies if dependency.call is role_dependency)
 
   assert role_dependency._required_roles == (AccountRole.DRIVER,)
   assert require_approved_driver not in calls
   assert require_approved_account not in calls
+  assert get_current_account in [dependency.call for dependency in role_dep.dependencies]
   admin = SimpleNamespace(role=AccountRole.ADMIN)
   with pytest.raises(HTTPException) as caught:
     role_dependency(admin)
   assert caught.value.status_code == 403
+
+  multipart_route = next(
+    route
+    for route in users_router.router.routes
+    if isinstance(route, APIRoute)
+    and route.path == "/me/application/resubmit-with-license-photo"
+  )
+  multipart_role = next(
+    dependency.call
+    for dependency in multipart_route.dependant.dependencies
+    if getattr(dependency.call, "_required_roles", None)
+  )
+  multipart_role_dep = next(
+    dependency for dependency in multipart_route.dependant.dependencies
+    if dependency.call is multipart_role
+  )
+  assert multipart_role._required_roles == (AccountRole.DRIVER,)
+  assert get_current_account in [dependency.call for dependency in multipart_role_dep.dependencies]
+  with pytest.raises(HTTPException) as multipart_admin:
+    multipart_role(admin)
+  assert multipart_admin.value.status_code == 403
+
+
+def test_multipart_resubmit_parser_preserves_omission_and_uses_json_schema_blank_rules():
+  class FakeRequest:
+    def __init__(self, values):
+      self.values = values
+
+    async def form(self):
+      return self.values
+
+  parsed = asyncio.run(
+    users_router.parse_driver_application_resubmit_form(
+      FakeRequest({"first_name": " New ", "email": "   "})
+    )
+  )
+  assert parsed.first_name == "New"
+  assert parsed.email is None
+  assert parsed.model_fields_set == {"first_name", "email"}
+
+  with pytest.raises(RequestValidationError) as blank_required:
+    asyncio.run(users_router.parse_driver_application_resubmit_form(FakeRequest({"first_name": "  "})))
+  assert any(error["loc"] == ("first_name",) for error in blank_required.value.errors())
+
+  with pytest.raises(RequestValidationError) as blank_username:
+    asyncio.run(users_router.parse_driver_application_resubmit_form(FakeRequest({"username": " "})))
+  assert any(error["loc"] == ("username",) for error in blank_username.value.errors())
 

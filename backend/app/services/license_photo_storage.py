@@ -2,7 +2,7 @@
 
 import os
 from secrets import token_urlsafe
-from urllib.parse import quote
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 
@@ -68,3 +68,27 @@ def delete_license_photo(path: str) -> None:
     response.raise_for_status()
   except requests.RequestException:
     raise LicensePhotoStorageError() from None
+
+
+def create_license_photo_signed_url(path: str, expires_in: int = 60) -> str:
+  supabase_url, service_key = _storage_config()
+  encoded_path = quote(path, safe="/")
+  try:
+    response = requests.post(
+      f"{supabase_url}/storage/v1/object/sign/{quote(LICENSE_PHOTO_BUCKET, safe='')}/{encoded_path}",
+      json={"expiresIn": expires_in},
+      headers=_headers(service_key),
+      timeout=STORAGE_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    payload = response.json()
+  except requests.RequestException:
+    raise LicensePhotoStorageError() from None
+  signed_url = payload.get("signedURL") if isinstance(payload, dict) else None
+  if not isinstance(signed_url, str) or not signed_url:
+    raise LicensePhotoStorageError()
+  if urlsplit(signed_url).scheme:
+    return signed_url
+  if signed_url.startswith("/storage/v1/"):
+    return urljoin(f"{supabase_url}/", signed_url.lstrip("/"))
+  return urljoin(f"{supabase_url}/storage/v1/", signed_url.lstrip("/"))

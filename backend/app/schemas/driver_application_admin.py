@@ -25,6 +25,15 @@ class DriverApplicationItem(BaseModel):
   rejection_reason: str | None
 
 
+class DriverApplicationDetail(DriverApplicationItem):
+  has_license_photo: bool
+
+
+class DriverApplicationLicensePhotoUrlResponse(BaseModel):
+  url: str
+  expires_in: int
+
+
 class DriverApplicationListResponse(BaseModel):
   items: list[DriverApplicationItem]
   total: int

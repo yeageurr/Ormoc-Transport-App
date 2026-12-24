@@ -579,6 +579,7 @@ OPEN_ROUTE_ALLOWLIST = {
   ("GET", "/users/me/application"),
   ("POST", "/users/me/application/followup"),
   ("POST", "/users/me/application/resubmit"),
+  ("POST", "/users/me/application/resubmit-with-license-photo"),
 }
 
 ADMIN_ONLY_ROUTE_ALLOWLIST = {
@@ -590,6 +591,7 @@ ADMIN_ONLY_ROUTE_ALLOWLIST = {
   ("GET", "/accounts/drivers"),
   ("GET", "/admin/driver-applications"),
   ("GET", "/admin/driver-applications/{user_id}"),
+  ("GET", "/admin/driver-applications/{user_id}/license-photo"),
   ("POST", "/admin/driver-applications/{user_id}/approve"),
   ("POST", "/admin/driver-applications/{user_id}/reject"),
   ("PATCH", "/accounts/drivers/{user_id}/suspend"),

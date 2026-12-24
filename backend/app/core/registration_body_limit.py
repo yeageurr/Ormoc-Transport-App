@@ -5,6 +5,7 @@ import json
 
 MAX_REGISTRATION_REQUEST_BYTES = 6 * 1024 * 1024
 MULTIPART_DRIVER_REGISTRATION_PATH = "/auth/register-driver-with-license-photo"
+MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH = "/users/me/application/resubmit-with-license-photo"
 
 
 def _too_large_body() -> bytes:
@@ -29,7 +30,10 @@ class RegistrationBodyLimitMiddleware:
     if (
       scope["type"] != "http"
       or scope.get("method") != "POST"
-      or scope.get("path", "").rstrip("/") != MULTIPART_DRIVER_REGISTRATION_PATH
+      or scope.get("path", "").rstrip("/") not in {
+        MULTIPART_DRIVER_REGISTRATION_PATH,
+        MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH,
+      }
     ):
       await self.app(scope, receive, send)
       return

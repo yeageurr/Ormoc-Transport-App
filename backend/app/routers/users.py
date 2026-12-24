@@ -3,7 +3,9 @@ import hashlib
 import hmac
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
@@ -22,6 +24,12 @@ from app.schemas.user import (
   UserUpdate,
   UserUpdateResponse,
 )
+from app.services.license_photo_image import (
+  LicensePhotoInvalid,
+  LicensePhotoTooLarge,
+  MAX_LICENSE_PHOTO_BYTES,
+  normalize_license_photo,
+)
 from app.core.permissions import require_role, require_approved_account
 from app.core.security import verify_password
 from app.enums import AccountRole
@@ -37,6 +45,26 @@ from app.services.driver_application_resubmit import resubmit_driver_application
 from app.schemas.validators import philippine_date_from_stored_datetime
 
 router = APIRouter()
+
+
+async def parse_driver_application_resubmit_form(
+  request: Request,
+) -> DriverApplicationResubmitRequest:
+  form = await request.form()
+  field_names = {
+    "first_name",
+    "last_name",
+    "contact_number",
+    "email",
+    "license_num",
+    "license_expiry",
+    "username",
+  }
+  values = {name: form.get(name) for name in field_names if name in form}
+  try:
+    return DriverApplicationResubmitRequest(**values)
+  except ValidationError as exc:
+    raise RequestValidationError(exc.errors()) from exc
 
 
 @router.get("/me", response_model=UserResponse)
@@ -331,6 +359,47 @@ def resubmit_my_application(
   current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
 ) -> DriverApplicationResubmitResponse:
   return resubmit_driver_application(db, current_driver, payload)
+
+
+@router.post(
+  "/me/application/resubmit-with-license-photo",
+  response_model=DriverApplicationResubmitResponse,
+)
+def resubmit_my_application_with_license_photo(
+  payload: DriverApplicationResubmitRequest = Depends(parse_driver_application_resubmit_form),
+  license_photo: UploadFile | None = File(default=None),
+  db: Session = Depends(get_db),
+  current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
+) -> DriverApplicationResubmitResponse:
+  normalized_photo = None
+  if license_photo is not None:
+    try:
+      source = license_photo.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
+      if len(source) > MAX_LICENSE_PHOTO_BYTES:
+        raise HTTPException(
+          status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+          detail="License photo must be 5 MiB or smaller.",
+        )
+      normalized_photo = normalize_license_photo(source)
+    except LicensePhotoTooLarge as exc:
+      raise HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=str(exc),
+      ) from exc
+    except LicensePhotoInvalid as exc:
+      raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=str(exc),
+      ) from exc
+    finally:
+      license_photo.file.close()
+
+  return resubmit_driver_application(
+    db,
+    current_driver,
+    payload,
+    license_photo=normalized_photo,
+  )
 
 
 # Endpoint for an admin checking a driver profile
