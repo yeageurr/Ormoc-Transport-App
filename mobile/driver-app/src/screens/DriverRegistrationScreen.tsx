@@ -19,6 +19,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { registerDriver, type DriverRegistrationRequest } from '@/api/registrationAPI';
+import LicensePhotoPicker from '@/components/LicensePhotoPicker';
+import type { LicensePhoto } from '@/types/licensePhoto';
 import {
   driverFieldFromUnknown,
   friendlyDuplicate,
@@ -48,6 +50,8 @@ export default function DriverRegistrationScreen() {
   const [email, setEmail] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
   const [licenseExpiry, setLicenseExpiry] = useState('');
+  const [licensePhoto, setLicensePhoto] = useState<LicensePhoto | null>(null);
+  const [licensePhotoConsent, setLicensePhotoConsent] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -91,6 +95,14 @@ export default function DriverRegistrationScreen() {
         setFieldErrors(validationErrors);
         return;
       }
+      if (!licensePhoto) {
+        setError('Add a clear JPEG or PNG photo of your driver license.');
+        return;
+      }
+      if (!licensePhotoConsent) {
+        setError('Please agree to the license photo consent before submitting.');
+        return;
+      }
 
       const trimmedUsername = username.trim();
       const loginUsername = (trimmedUsername || contactNumber.trim()).toLowerCase();
@@ -105,7 +117,7 @@ export default function DriverRegistrationScreen() {
         password: submittedPassword,
       };
 
-      await registerDriver(payload);
+      await registerDriver(payload, licensePhoto);
       setPassword('');
       setConfirmPassword('');
       Alert.alert(
@@ -126,6 +138,8 @@ export default function DriverRegistrationScreen() {
         } else if (statusCode === 429) {
           const retryAfter = registrationError.response?.headers?.['retry-after'];
           setError(`${message || 'Too many registration attempts.'} ${getRetryAfterMessage(retryAfter)}`);
+        } else if (statusCode === 413) {
+          setError('Photo too large. Choose or take a photo that is 5 MiB or smaller.');
         } else if (statusCode === 422) {
           const details = errorBody?.details;
           if (Array.isArray(details)) {
@@ -146,11 +160,13 @@ export default function DriverRegistrationScreen() {
           } else {
             setError(message || 'Please check the information and try again.');
           }
+        } else if (!registrationError.response) {
+          setError('Your registration may have gone through. Try signing in before registering again.');
         } else {
           setError(message || 'Could not submit your application. Check your connection and try again.');
         }
       } else {
-        setError('Could not submit your application. Check your connection and try again.');
+        setError('Your registration may have gone through. Try signing in before registering again.');
       }
     } finally {
       submitInFlight.current = false;
@@ -221,6 +237,14 @@ export default function DriverRegistrationScreen() {
               <TextInput style={styles.input} value={licenseNumber} onChangeText={(value) => { setLicenseNumber(value); updateFieldError('license_num'); }} maxLength={13} autoCapitalize="characters" accessibilityLabel="License number" />
             </View>
             {fieldErrors.license_num ? <Text style={styles.fieldError}>{fieldErrors.license_num}</Text> : null}
+
+            <LicensePhotoPicker
+              photo={licensePhoto}
+              onPhotoChange={setLicensePhoto}
+              consentAccepted={licensePhotoConsent}
+              onConsentChange={setLicensePhotoConsent}
+              required
+            />
 
             <Text style={styles.fieldLabel}>License expiry (YYYY-MM-DD)</Text>
             <View style={fieldStyle('license_expiry')}>

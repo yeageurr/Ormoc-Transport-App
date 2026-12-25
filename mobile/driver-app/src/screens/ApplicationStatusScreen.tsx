@@ -21,7 +21,9 @@ import {
   type ApplicationStatusResponse,
   type DriverApplicationResubmitRequest,
 } from '@/api/authAPI';
+import LicensePhotoPicker from '@/components/LicensePhotoPicker';
 import { useAuth } from '@/hooks/useAuth';
+import type { LicensePhoto } from '@/types/licensePhoto';
 import {
   driverFieldFromUnknown,
   friendlyDuplicate,
@@ -341,6 +343,10 @@ function ResubmitApplicationForm({
   const [fieldErrors, setFieldErrors] = useState<DriverFieldErrors>({});
   const [banner, setBanner] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [licensePhoto, setLicensePhoto] = useState<LicensePhoto | null>(null);
+  const [licensePhotoConsent, setLicensePhotoConsent] = useState(false);
+  const [needsStatusCheck, setNeedsStatusCheck] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const submitInFlight = useRef(false);
   const mounted = useRef(false);
 
@@ -353,12 +359,12 @@ function ResubmitApplicationForm({
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (isSubmitting) return true;
+      if (isSubmitting || needsStatusCheck) return true;
       onBack();
       return true;
     });
     return () => subscription.remove();
-  }, [isSubmitting, onBack]);
+  }, [isSubmitting, needsStatusCheck, onBack]);
 
   const updateField = (field: EditableDriverField, value: string) => {
     setValues((current) => ({ ...current, [field]: value }));
@@ -368,10 +374,24 @@ function ResubmitApplicationForm({
 
   const refreshStatusSafely = async () => {
     try {
-      await refreshApplicationStatus();
+      return await refreshApplicationStatus();
     } catch {
       // Revoked sessions are signed out by the shared auth flow.
+      return null;
     }
+  };
+
+  const retryStatusCheck = async () => {
+    setCheckingStatus(true);
+    const status = await refreshStatusSafely();
+    if (!mounted.current) return;
+    if (status === 'rejected' || status === 'pending') {
+      setNeedsStatusCheck(false);
+      if (status === 'rejected') setBanner('The application is still rejected. Review the details and try again.');
+    } else {
+      setBanner('Could not confirm your application status. Check your connection and retry before submitting again.');
+    }
+    setCheckingStatus(false);
   };
 
   const buildChangedPayload = (): DriverApplicationResubmitRequest => {
@@ -401,22 +421,32 @@ function ResubmitApplicationForm({
   };
 
   const handleSubmit = async () => {
-    if (submitInFlight.current) return;
+    if (submitInFlight.current || needsStatusCheck) return;
     submitInFlight.current = true;
     setFieldErrors({});
     setBanner('');
     setIsSubmitting(true);
 
     try {
+      if (licensePhoto && !licensePhotoConsent) {
+        setBanner('Please agree to the license photo consent before submitting.');
+        return;
+      }
       const validationErrors = validateDriverProfileFields(values);
       if (Object.keys(validationErrors).length > 0) {
         setFieldErrors(validationErrors);
         return;
       }
 
-      await resubmitDriverApplication(buildChangedPayload());
-      await refreshStatusSafely();
-      if (mounted.current) onSuccess();
+      await resubmitDriverApplication(buildChangedPayload(), licensePhoto);
+      const status = await refreshStatusSafely();
+      if (!mounted.current) return;
+      if (status === 'pending') {
+        onSuccess();
+      } else {
+        setNeedsStatusCheck(true);
+        setBanner('Your resubmission was received, but we could not confirm its status. Retry the status check.');
+      }
     } catch (error) {
       if (isSessionRevoked(error)) {
         await signOut();
@@ -425,13 +455,27 @@ function ResubmitApplicationForm({
 
       if (!mounted.current) return;
       const message = responseMessage(error) ?? '';
-      if (isAxiosError(error) && error.response?.status === 409) {
+      const isConflict = isAxiosError(error) && error.response?.status === 409;
+      const isUncertainNetworkFailure = isAxiosError(error) && !error.response;
+      if (isConflict || isUncertainNetworkFailure) {
+        const status = await refreshStatusSafely();
+        if (!mounted.current) return;
+        if (status !== 'rejected' && status !== 'pending') {
+          setNeedsStatusCheck(true);
+          setBanner('Could not confirm your application status. Retry the status check before submitting again.');
+          return;
+        }
+        if (status === 'pending') return;
+        setNeedsStatusCheck(false);
+        if (isUncertainNetworkFailure) {
+          setBanner('The application is still rejected. The resubmission may have gone through; review the details before trying again.');
+          return;
+        }
         const duplicate = friendlyDuplicate(message);
         if (duplicate) {
           setFieldErrors({ [duplicate.field]: duplicate.message });
         } else {
           setBanner(message || 'This application could not be resubmitted.');
-          await refreshStatusSafely();
         }
       } else if (isAxiosError(error) && error.response?.status === 422) {
         const details = error.response.data?.error?.details;
@@ -451,8 +495,10 @@ function ResubmitApplicationForm({
         if (hasUnmappedError || Object.keys(mappedErrors).length === 0) {
           setBanner(message || 'Please review the application details and try again.');
         }
+      } else if (isAxiosError(error) && error.response?.status === 413) {
+        setBanner('Photo too large. Choose or take a photo that is 5 MiB or smaller.');
       } else {
-        setBanner('Could not submit. Check your connection and try again.');
+        setBanner(message || 'Could not submit your application. Please try again.');
       }
     } finally {
       submitInFlight.current = false;
@@ -517,16 +563,28 @@ function ResubmitApplicationForm({
             <Text style={styles.formHint}>Leave email blank to clear it.</Text>
             {renderField('license_num', 'License number', { maxLength: 13 })}
             {renderField('license_expiry', 'License expiry (YYYY-MM-DD)', { keyboardType: 'numbers-and-punctuation', maxLength: 10 })}
+            <LicensePhotoPicker
+              photo={licensePhoto}
+              onPhotoChange={setLicensePhoto}
+              consentAccepted={licensePhotoConsent}
+              onConsentChange={setLicensePhotoConsent}
+              required={false}
+            />
             {banner ? <Text accessibilityRole="alert" style={styles.errorBanner}>{banner}</Text> : null}
             <Pressable
               accessibilityRole="button"
-              disabled={isSubmitting}
+              disabled={isSubmitting || needsStatusCheck}
               onPress={() => void handleSubmit()}
               style={[styles.button, isSubmitting ? styles.buttonDisabled : null]}
             >
               {isSubmitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.buttonText}>Resubmit</Text>}
             </Pressable>
-            <Pressable accessibilityRole="button" disabled={isSubmitting} onPress={onBack} style={styles.logoutLink}>
+            {needsStatusCheck ? (
+              <Pressable accessibilityRole="button" disabled={checkingStatus} onPress={() => void retryStatusCheck()} style={styles.secondaryButton}>
+                {checkingStatus ? <ActivityIndicator color="#007F86" /> : <Text style={styles.secondaryButtonText}>Retry application status</Text>}
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" disabled={isSubmitting || needsStatusCheck} onPress={onBack} style={styles.logoutLink}>
               <Text style={styles.logoutText}>Back to application summary</Text>
             </Pressable>
           </View>

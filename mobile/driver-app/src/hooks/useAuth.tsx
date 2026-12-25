@@ -99,14 +99,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const response = await getMyApplicationStatus();
       if (requestSession !== sessionCounter.current) return null;
-      const next = isKnownApplicationStatus(response?.application_status)
-        ? response.application_status
-        : keepKnownStatusAfterFailure();
-      if (isKnownApplicationStatus(response?.application_status)) {
-        setApplicationDetails(response);
-        setApplicationDetailsReceivedAt(Date.now());
-        updateApplicationStatus(next);
+      if (!isKnownApplicationStatus(response?.application_status)) {
+        keepKnownStatusAfterFailure();
+        return null;
       }
+      const next = response.application_status;
+      setApplicationDetails(response);
+      setApplicationDetailsReceivedAt(Date.now());
+      updateApplicationStatus(next);
       return next;
     } catch (error) {
       if (requestSession !== sessionCounter.current) return null;
@@ -114,7 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await signOut();
         throw error;
       }
-      return keepKnownStatusAfterFailure();
+      keepKnownStatusAfterFailure();
+      return null;
     }
   }, [signOut, updateApplicationStatus]);
 

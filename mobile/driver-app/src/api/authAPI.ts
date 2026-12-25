@@ -1,6 +1,9 @@
 import axios, { isAxiosError } from 'axios';
 import type { AxiosError } from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import type { LicensePhoto } from '@/types/licensePhoto';
+
+const LICENSE_PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
 
 export type ApplicationStatus = 'unknown' | 'pending' | 'rejected' | 'approved' | 'error';
 export type KnownApplicationStatus = Exclude<ApplicationStatus, 'unknown' | 'error'>;
@@ -169,7 +172,24 @@ export async function sendDriverApplicationFollowup(): Promise<DriverApplication
 
 export async function resubmitDriverApplication(
   payload: DriverApplicationResubmitRequest,
+  photo?: LicensePhoto | null,
 ): Promise<DriverApplicationResubmitResponse> {
+  if (photo) {
+    const form = new FormData();
+    Object.entries(payload).forEach(([key, value]) => {
+      if (value === undefined || (key === 'username' && value === null)) return;
+      // The API treats an explicitly blank email as a request to clear it.
+      form.append(key, key === 'email' && value === null ? '' : String(value));
+    });
+    form.append('license_photo', photo as unknown as Blob);
+    const { data } = await authClient.post<DriverApplicationResubmitResponse>(
+      '/users/me/application/resubmit-with-license-photo',
+      form,
+      { timeout: LICENSE_PHOTO_UPLOAD_TIMEOUT_MS, headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    return data;
+  }
+
   const { data } = await authClient.post<DriverApplicationResubmitResponse>(
     '/users/me/application/resubmit',
     payload,

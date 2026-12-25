@@ -1,4 +1,7 @@
 import { authClient } from './authAPI';
+import type { LicensePhoto } from '@/types/licensePhoto';
+
+export const LICENSE_PHOTO_UPLOAD_TIMEOUT_MS = 60_000;
 
 export interface DriverRegistrationRequest {
   first_name: string;
@@ -18,7 +21,20 @@ export interface DriverRegistrationResponse {
 
 export async function registerDriver(
   payload: DriverRegistrationRequest,
+  photo?: LicensePhoto | null,
 ): Promise<DriverRegistrationResponse> {
+  if (photo) {
+    const form = new FormData();
+    Object.entries(payload).forEach(([key, value]) => form.append(key, value));
+    form.append('license_photo', photo as unknown as Blob);
+    const { data } = await authClient.post<DriverRegistrationResponse>(
+      '/auth/register-driver-with-license-photo',
+      form,
+      { timeout: LICENSE_PHOTO_UPLOAD_TIMEOUT_MS, headers: { 'Content-Type': 'multipart/form-data' } },
+    );
+    return data;
+  }
+
   const { data } = await authClient.post<DriverRegistrationResponse>(
     '/auth/register-driver',
     payload,

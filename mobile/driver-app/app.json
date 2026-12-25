@@ -42,8 +42,8 @@
       [
         "expo-image-picker",
         {
-          "cameraPermission": "Allow Ormoc Transport Driver to take a photo of your vehicle registration document.",
-          "photosPermission": "Allow Ormoc Transport Driver to choose a vehicle registration document.",
+          "cameraPermission": "Allow Ormoc Transport Driver to take license and vehicle registration photos.",
+          "photosPermission": "Allow Ormoc Transport Driver to choose license and vehicle registration photos.",
           "microphonePermission": false
         }
       ],
