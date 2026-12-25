@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   BackHandler,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -21,6 +20,7 @@ import {
   type ApplicationStatusResponse,
   type DriverApplicationResubmitRequest,
 } from '@/api/authAPI';
+import LicenseExpiryPicker from '@/components/LicenseExpiryPicker';
 import LicensePhotoPicker from '@/components/LicensePhotoPicker';
 import { useAuth } from '@/hooks/useAuth';
 import type { LicensePhoto } from '@/types/licensePhoto';
@@ -543,8 +543,8 @@ function ResubmitApplicationForm({
 
   return (
     <SafeAreaView style={styles.screen}>
-      <KeyboardAvoidingView style={styles.keyboardView} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled">
+      <KeyboardAvoidingView style={styles.keyboardView} behavior="padding">
+        <ScrollView contentContainerStyle={styles.formScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode="none">
           <View style={styles.formCard}>
             <Text style={styles.title}>Resubmit application</Text>
             <Text style={styles.explanation}>Update the details you want changed, then send your application for review again.</Text>
@@ -562,7 +562,11 @@ function ResubmitApplicationForm({
             {renderField('email', 'Email (optional)', { keyboardType: 'email-address', optional: true })}
             <Text style={styles.formHint}>Leave email blank to clear it.</Text>
             {renderField('license_num', 'License number', { maxLength: 13 })}
-            {renderField('license_expiry', 'License expiry (YYYY-MM-DD)', { keyboardType: 'numbers-and-punctuation', maxLength: 10 })}
+            <LicenseExpiryPicker
+              value={values.license_expiry}
+              onChange={(value) => updateField('license_expiry', value)}
+              error={fieldErrors.license_expiry}
+            />
             <LicensePhotoPicker
               photo={licensePhoto}
               onPhotoChange={setLicensePhoto}

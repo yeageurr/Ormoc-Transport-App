@@ -6,7 +6,6 @@ import {
   Alert,
   Image,
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -19,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { registerDriver, type DriverRegistrationRequest } from '@/api/registrationAPI';
+import LicenseExpiryPicker from '@/components/LicenseExpiryPicker';
 import LicensePhotoPicker from '@/components/LicensePhotoPicker';
 import type { LicensePhoto } from '@/types/licensePhoto';
 import {
@@ -161,12 +161,12 @@ export default function DriverRegistrationScreen() {
             setError(message || 'Please check the information and try again.');
           }
         } else if (!registrationError.response) {
-          setError('Your registration may have gone through. Try signing in before registering again.');
+          setError("We couldn't confirm your registration. Try signing in before registering again.");
         } else {
           setError(message || 'Could not submit your application. Check your connection and try again.');
         }
       } else {
-        setError('Your registration may have gone through. Try signing in before registering again.');
+        setError("We couldn't confirm your registration. Try signing in before registering again.");
       }
     } finally {
       submitInFlight.current = false;
@@ -181,11 +181,12 @@ export default function DriverRegistrationScreen() {
       <StatusBar barStyle="dark-content" backgroundColor={COLORS.background} />
       <KeyboardAvoidingView
         style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior="padding"
       >
         <ScrollView
           contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="none"
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.logoWrap}>
@@ -246,11 +247,11 @@ export default function DriverRegistrationScreen() {
               required
             />
 
-            <Text style={styles.fieldLabel}>License expiry (YYYY-MM-DD)</Text>
-            <View style={fieldStyle('license_expiry')}>
-              <TextInput style={styles.input} value={licenseExpiry} onChangeText={(value) => { setLicenseExpiry(value.slice(0, 10)); updateFieldError('license_expiry'); }} placeholder="2030-01-29" placeholderTextColor={COLORS.placeholder} maxLength={10} keyboardType="numbers-and-punctuation" autoCapitalize="none" accessibilityLabel="License expiry, YYYY-MM-DD" />
-            </View>
-            {fieldErrors.license_expiry ? <Text style={styles.fieldError}>{fieldErrors.license_expiry}</Text> : null}
+            <LicenseExpiryPicker
+              value={licenseExpiry}
+              onChange={(value) => { setLicenseExpiry(value); updateFieldError('license_expiry'); }}
+              error={fieldErrors.license_expiry}
+            />
 
             <Text style={styles.sectionTitle}>Password</Text>
             <Text style={styles.fieldLabel}>Password</Text>
