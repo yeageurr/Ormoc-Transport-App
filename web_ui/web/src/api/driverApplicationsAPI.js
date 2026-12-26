@@ -18,6 +18,11 @@ export const getDriverApplicationLicensePhotoUrl = async (userId) => {
   return response.data;
 };
 
+export const getDriverApplicationSelfieUrl = async (userId) => {
+  const response = await axiosClient.get(`/admin/driver-applications/${userId}/selfie`);
+  return response.data;
+};
+
 export const approveDriverApplication = async (userId) => {
   const response = await axiosClient.post(`/admin/driver-applications/${userId}/approve`);
   return response.data;
