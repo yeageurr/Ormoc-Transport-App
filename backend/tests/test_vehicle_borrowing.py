@@ -52,8 +52,13 @@ def _vehicle(
   )
 
 
-def _borrow_request_row(request_id, vehicle_id=71, status_value="pending"):
-  return SimpleNamespace(request_id=request_id, vehicle_id=vehicle_id, status=status_value)
+def _borrow_request_row(request_id, vehicle_id=71, status_value="pending", borrower_id=None):
+  return SimpleNamespace(
+    request_id=request_id,
+    vehicle_id=vehicle_id,
+    status=status_value,
+    borrower_id=borrower_id if borrower_id is not None else request_id + 100,
+  )
 
 
 class FakeQuery:
@@ -151,7 +156,7 @@ class FakeDB:
     for request in self.requests:
       if request.status == "pending" and request.vehicle_id == 71:
         request.status = "cancelled"
-        cancelled.append(request.request_id)
+        cancelled.append({"request_id": request.request_id, "borrower_id": request.borrower_id})
     return FakeExecuteResult(values=cancelled)
 
   def add(self, row):
@@ -254,8 +259,9 @@ def test_delete_lent_vehicle_conflicts_even_when_already_unlisted():
 def test_delete_unlisted_vehicle_is_idempotent_after_assignment_check():
   vehicle = _vehicle(listed=False, pickup_location="Stored pickup")
   db = FakeDB([vehicle])
+  events = []
 
-  result = unlist_owned_vehicle(db, ACCOUNT)
+  result = unlist_owned_vehicle(db, ACCOUNT, notification_events=events)
 
   assert result.model_dump() == {
     "vehicle_id": 71,
@@ -264,6 +270,7 @@ def test_delete_unlisted_vehicle_is_idempotent_after_assignment_check():
     "cancelled_request_count": 0,
   }
   assert db.commit_count == 0 and db.rollback_count == 0 and not db.audit_rows
+  assert events == []
 
 
 def test_delete_missing_owned_vehicle_returns_404():
@@ -281,8 +288,9 @@ def test_delete_listing_cancels_pending_requests_and_writes_each_audit():
     _borrow_request_row(3, status_value="approved"),
   ]
   db = FakeDB([vehicle], requests)
+  events = []
 
-  result = unlist_owned_vehicle(db, ACCOUNT)
+  result = unlist_owned_vehicle(db, ACCOUNT, notification_events=events)
 
   assert result.cancelled_request_count == 2
   assert vehicle.is_listed_for_borrow is False
@@ -295,6 +303,20 @@ def test_delete_listing_cancels_pending_requests_and_writes_each_audit():
     "Borrow request cancelled",
   ]
   assert [row.context["request_id"] for row in db.audit_rows[1:]] == [1, 2]
+  assert events == [
+    {
+      "recipient_user_id": 101,
+      "recipient_vehicle_id": None,
+      "request_id": 1,
+      "message": "Your vehicle borrow request was cancelled because the vehicle was unlisted.",
+    },
+    {
+      "recipient_user_id": 102,
+      "recipient_vehicle_id": None,
+      "request_id": 2,
+      "message": "Your vehicle borrow request was cancelled because the vehicle was unlisted.",
+    },
+  ]
 
 
 @pytest.mark.parametrize("fail_on", ["add", "commit"])
@@ -317,13 +339,15 @@ def test_unlisting_audit_failure_rolls_back_vehicle_request_and_audits():
   request = _borrow_request_row(1)
   db = FakeDB([vehicle], [request])
   db.fail_add = True
+  events = []
 
   with pytest.raises(RuntimeError):
-    unlist_owned_vehicle(db, ACCOUNT)
+    unlist_owned_vehicle(db, ACCOUNT, notification_events=events)
 
   assert vehicle.is_listed_for_borrow is True
   assert request.status == "pending"
   assert db.rollback_count == 1 and not db.audit_rows
+  assert events == []
 
 
 def _request_client(rows, pool_rows=None):

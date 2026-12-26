@@ -46,6 +46,9 @@ class Result:
   def all(self):
     return self.rows
 
+  def mappings(self):
+    return self
+
   def scalar_one(self):
     return self.scalar
 
@@ -69,7 +72,10 @@ class ReviewDB:
     sql = str(statement)
     if isinstance(statement, Update) and statement.table.name == "vehicle_borrow_requests":
       if len(statement._where_criteria) > 2:
-        return Result(rows=self.auto_ids)
+        return Result(rows=[
+          {"request_id": request_id, "borrower_id": request_id + 1000}
+          for request_id in self.auto_ids
+        ])
       if self.claim:
         return Result(row=SimpleNamespace(request_id=400, decided_at=NOW))
       return Result(row=None)
@@ -158,8 +164,10 @@ def test_decision_schemas_trim_and_validate_optional_and_required_messages():
 def test_approve_claims_auto_rejects_assigns_unlists_and_audits_every_action(monkeypatch):
   vehicle = _review_context(monkeypatch)
   db = ReviewDB(auto_ids=(401, 402), vehicle=vehicle)
+  events = []
   response = service.approve_borrow_request(
     db, OWNER_ACCOUNT, request_id=400, owner_message="Welcome aboard",
+    notification_events=events,
   )
   assert response.model_dump() == {"request_id": 400, "status": "approved", "decided_at": NOW}
   assert vehicle.is_listed_for_borrow is False
@@ -174,26 +182,61 @@ def test_approve_claims_auto_rejects_assigns_unlists_and_audits_every_action(mon
   ]
   assert all("message" not in row.context for row in audits)
   assert db.commits == 1 and db.rollbacks == 0
+  assert events == [
+    {
+      "recipient_user_id": 200,
+      "recipient_vehicle_id": None,
+      "request_id": 400,
+      "message": "Your vehicle borrow request was approved.",
+    },
+    {
+      "recipient_user_id": 1401,
+      "recipient_vehicle_id": None,
+      "request_id": 401,
+      "message": "Your vehicle borrow request was declined because another request was approved.",
+    },
+    {
+      "recipient_user_id": 1402,
+      "recipient_vehicle_id": None,
+      "request_id": 402,
+      "message": "Your vehicle borrow request was declined because another request was approved.",
+    },
+  ]
 
 
 def test_reject_claims_with_database_time_and_adds_one_static_audit(monkeypatch):
   _review_context(monkeypatch)
   db = ReviewDB()
-  response = service.reject_borrow_request(db, OWNER_ACCOUNT, request_id=400, owner_message="Not available")
+  events = []
+  response = service.reject_borrow_request(
+    db, OWNER_ACCOUNT, request_id=400, owner_message="Not available",
+    notification_events=events,
+  )
   assert response.model_dump() == {"request_id": 400, "status": "rejected", "decided_at": NOW}
   assert len(db.added) == 1 and isinstance(db.added[0], AuditLog)
   assert db.added[0].details == "Borrow request rejected"
   assert db.commits == 1
+  assert events == [{
+    "recipient_user_id": 200,
+    "recipient_vehicle_id": None,
+    "request_id": 400,
+    "message": "Your vehicle borrow request was rejected.",
+  }]
 
 
 @pytest.mark.parametrize("mode", ["lost_claim", "integrity"])
 def test_reject_failure_rolls_back_claim_and_audit(monkeypatch, mode):
   _review_context(monkeypatch)
   db = ReviewDB(claim=mode != "lost_claim", fail_flush=mode == "integrity")
+  events = []
   with pytest.raises(HTTPException) as error:
-    service.reject_borrow_request(db, OWNER_ACCOUNT, request_id=400, owner_message="Declined")
+    service.reject_borrow_request(
+      db, OWNER_ACCOUNT, request_id=400, owner_message="Declined",
+      notification_events=events,
+    )
   assert error.value.status_code == 409
   assert db.rollbacks == 1 and db.commits == (1 if mode == "integrity" else 0) and db.added == []
+  assert events == []
 
 
 @pytest.mark.parametrize("mode", ["lost_claim", "integrity"])
@@ -207,11 +250,16 @@ def test_approve_failure_rolls_back_assignment_auto_reject_unlist_and_audits(mon
   )
   if mode == "lost_claim":
     db.claim = False
+  events = []
   with pytest.raises(HTTPException) as error:
-    service.approve_borrow_request(db, OWNER_ACCOUNT, request_id=400, owner_message=None)
+    service.approve_borrow_request(
+      db, OWNER_ACCOUNT, request_id=400, owner_message=None,
+      notification_events=events,
+    )
   assert error.value.status_code == 409
   assert db.rollbacks == 1 and db.commits == 0 and db.added == []
   assert vehicle.is_listed_for_borrow is True
+  assert events == []
 
 
 @pytest.mark.parametrize("request_status", ["approved", "rejected", "cancelled"])

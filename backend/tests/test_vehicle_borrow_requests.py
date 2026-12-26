@@ -132,6 +132,7 @@ class _DB:
     self.integrity_on_flush = False
     self.execute_index = 0
     self.cancel_claim = None
+    self.auto_rejected_rows = []
     self.return_claim = None
     self.confirm_claim = None
     self.assignment_delete_claim = None
@@ -175,6 +176,8 @@ class _DB:
     if sql.startswith("DELETE FROM vehicle_borrower_assignments"):
       self.assignment_deleted = self.assignment_delete_claim is not None
       return _Result(row=self.assignment_delete_claim)
+    if "RETURNING vehicle_borrow_requests.request_id, vehicle_borrow_requests.borrower_id" in sql:
+      return _Result(rows=self.auto_rejected_rows)
     if "RETURNING vehicle_borrow_requests.request_id" in sql:
       return _Result(scalar=self.cancel_claim)
     if "SELECT vehicle_borrow_requests.request_id" in sql:
@@ -262,7 +265,10 @@ def _sql(statement):
 
 def test_create_request_locks_vehicle_then_borrower_and_writes_numeric_create_audit():
   db = _DB()
-  response = service.create_borrow_request(db, CALLER_ACCOUNT, vehicle_id=81)
+  events = []
+  response = service.create_borrow_request(
+    db, CALLER_ACCOUNT, vehicle_id=81, notification_events=events
+  )
 
   assert db.execute_index == 2
   assert response.model_dump() == {
@@ -278,6 +284,12 @@ def test_create_request_locks_vehicle_then_borrower_and_writes_numeric_create_au
   assert audit.details == "Borrow request created"
   assert audit.context == {"account_id": 701, "vehicle_id": 81, "request_id": 901}
   assert db.commit_count == 1
+  assert events == [{
+    "recipient_user_id": 80,
+    "recipient_vehicle_id": None,
+    "request_id": 901,
+    "message": "A driver requested to borrow your vehicle.",
+  }]
 
 
 def test_own_vehicle_conflict_precedes_availability_even_when_listed_and_verified():
@@ -344,15 +356,37 @@ def test_borrower_own_vehicle_check_includes_every_verification_status(owned_sta
 @pytest.mark.parametrize("failure", ["integrity", "audit", "commit"])
 def test_create_rolls_back_integrity_audit_and_commit_failures(failure):
   db = _DB()
+  events = []
   db.integrity_on_flush = failure == "integrity"
   db.fail_add = failure == "audit"
   db.fail_commit = failure == "commit"
   expected = service.BORROWER_HAS_PENDING_REQUEST if failure == "integrity" else RuntimeError
   with pytest.raises(HTTPException if failure == "integrity" else RuntimeError) as error:
-    service.create_borrow_request(db, CALLER_ACCOUNT, vehicle_id=81)
+    service.create_borrow_request(
+      db, CALLER_ACCOUNT, vehicle_id=81, notification_events=events
+    )
   if failure == "integrity":
     assert error.value.status_code == 409 and error.value.detail == expected
   assert db.rollback_count == 1
+  assert events == []
+
+
+def test_cancel_lost_claim_does_not_create_notification_event():
+  db = _DB()
+  db.cancel_claim = None
+  db.existing_request = SimpleNamespace(
+    request_id=901, borrower_id=CALLER.user_id, vehicle_id=81,
+    status="pending", decided_at=None,
+  )
+  events = []
+
+  with pytest.raises(HTTPException) as error:
+    service.cancel_borrow_request(
+      db, CALLER_ACCOUNT, request_id=901, notification_events=events
+    )
+
+  assert error.value.status_code == 409
+  assert events == []
 
 
 def test_cancel_claims_pending_request_and_writes_update_audit():
@@ -362,11 +396,20 @@ def test_cancel_claims_pending_request_and_writes_update_audit():
     request_id=901, borrower_id=CALLER.user_id, vehicle_id=81,
     status="cancelled", decided_at=datetime(2030, 1, 2, tzinfo=timezone.utc),
   )
-  response = service.cancel_borrow_request(db, CALLER_ACCOUNT, request_id=901)
+  events = []
+  response = service.cancel_borrow_request(
+    db, CALLER_ACCOUNT, request_id=901, notification_events=events
+  )
   assert response.status == "cancelled"
   assert db.added[0].action == AuditAction.UPDATE
   assert db.added[0].details == "Borrow request cancelled"
   assert db.commit_count == 1
+  assert events == [{
+    "recipient_user_id": None,
+    "recipient_vehicle_id": 81,
+    "request_id": 901,
+    "message": "A borrow request for your vehicle was cancelled.",
+  }]
 
 
 @pytest.mark.parametrize("existing_request", [None, SimpleNamespace(request_id=901, borrower_id=999, status="pending")])
@@ -711,7 +754,10 @@ def test_return_success_writes_audit_and_uses_conditional_claim():
   now = datetime(2030, 1, 2, tzinfo=timezone.utc)
   db.return_claim = SimpleNamespace(return_requested_at=now)
 
-  response = service.request_borrow_return(db, CALLER_ACCOUNT, request_id=901)
+  events = []
+  response = service.request_borrow_return(
+    db, CALLER_ACCOUNT, request_id=901, notification_events=events
+  )
 
   assert response.model_dump() == {
     "request_id": 901, "status": "approved", "return_requested_at": now,
@@ -722,6 +768,12 @@ def test_return_success_writes_audit_and_uses_conditional_claim():
   assert audit.target_table == "vehicle_borrow_requests"
   assert audit.details == "Borrower requested vehicle return"
   assert audit.context == {"account_id": 701, "vehicle_id": 81, "request_id": 901}
+  assert events == [{
+    "recipient_user_id": None,
+    "recipient_vehicle_id": 81,
+    "request_id": 901,
+    "message": "The borrower requested to return your vehicle.",
+  }]
 
 
 @pytest.mark.parametrize(
@@ -759,6 +811,21 @@ def test_return_checks_ownership_status_assignment_trip_and_activity(existing, a
   assert error.value.status_code == expected
   assert db.rollback_count == 1
   assert db.commit_count == 0
+
+
+def test_return_lost_claim_does_not_create_notification_event():
+  db = _DB()
+  db.existing_request = _return_request()
+  db.return_claim = None
+  events = []
+
+  with pytest.raises(HTTPException) as error:
+    service.request_borrow_return(
+      db, CALLER_ACCOUNT, request_id=901, notification_events=events
+    )
+
+  assert error.value.status_code == 409
+  assert events == []
 
 
 def test_return_other_borrower_is_same_404_and_double_tap_is_409():
@@ -812,7 +879,10 @@ def test_confirm_return_ends_request_deletes_assignment_and_audits(note):
   db.confirm_claim = SimpleNamespace(ended_at=datetime(2030, 1, 2, tzinfo=timezone.utc))
   db.assignment_delete_claim = (81, 70, 901)
 
-  response = service.confirm_borrow_return(db, OWNER_ACCOUNT, request_id=901, note=note)
+  events = []
+  response = service.confirm_borrow_return(
+    db, OWNER_ACCOUNT, request_id=901, note=note, notification_events=events
+  )
 
   assert response.model_dump() == {
     "request_id": 901, "status": "ended",
@@ -825,6 +895,12 @@ def test_confirm_return_ends_request_deletes_assignment_and_audits(note):
   assert "return_note" not in str(db.added[0].context)
   if note is not None:
     assert note not in str(db.added[0].context)
+  assert events == [{
+    "recipient_user_id": 70,
+    "recipient_vehicle_id": None,
+    "request_id": 901,
+    "message": "The owner confirmed the vehicle return.",
+  }]
 
 
 def test_confirm_return_incomplete_trip_rolls_back_without_claim_or_assignment_delete():
@@ -859,6 +935,23 @@ def test_confirm_return_assignment_delete_miss_rolls_back_claim_and_audit():
   assert error.value.status_code == 409
   assert req.status == "approved" and req.ended_at is None and req.return_note is None
   assert db.rollback_count == 1 and db.commit_count == 0 and not db.added
+
+
+def test_confirm_return_lost_claim_does_not_create_notification_event():
+  db = _DB(caller=OWNER)
+  db.existing_request = _return_request(
+    return_requested_at=datetime(2030, 1, 1, tzinfo=timezone.utc)
+  )
+  db.confirm_claim = None
+  events = []
+
+  with pytest.raises(HTTPException) as error:
+    service.confirm_borrow_return(
+      db, OWNER_ACCOUNT, request_id=901, note=None, notification_events=events
+    )
+
+  assert error.value.status_code == 409
+  assert events == []
 
 
 def test_confirm_return_another_owners_request_is_404():

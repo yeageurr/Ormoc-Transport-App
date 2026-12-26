@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.permissions import get_driver_profile, require_approved_driver
@@ -42,9 +42,21 @@ from app.services.vehicle_borrowing import (
   list_vehicle_pool,
   unlist_owned_vehicle,
 )
+from app.services.borrowing_notifications import (
+  BorrowingNotificationEvent,
+  dispatch_borrowing_notifications,
+)
 
 
 router = APIRouter()
+
+
+def _schedule_borrowing_notifications(
+  background_tasks: BackgroundTasks,
+  events: list[BorrowingNotificationEvent],
+) -> None:
+  if events:
+    background_tasks.add_task(dispatch_borrowing_notifications, list(events))
 
 
 @router.get("/vehicles/mine", response_model=OwnedVehicleResponse)
@@ -70,10 +82,14 @@ def list_my_vehicle_for_borrowing(
 
 @router.delete("/vehicles/mine/listing", response_model=VehicleListingResponse)
 def unlist_my_vehicle_from_borrowing(
+  background_tasks: BackgroundTasks,
   db: Session = Depends(get_db),
   driver_account: Account = Depends(require_approved_driver),
 ):
-  return unlist_owned_vehicle(db, driver_account)
+  events: list[BorrowingNotificationEvent] = []
+  response = unlist_owned_vehicle(db, driver_account, notification_events=events)
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.get("/pool", response_model=VehiclePoolResponse)
@@ -99,10 +115,16 @@ def get_vehicle_pool(
 )
 def create_my_borrow_request(
   payload: BorrowRequestCreate,
+  background_tasks: BackgroundTasks,
   db: Session = Depends(get_db),
   borrower_account: Account = Depends(require_approved_driver),
 ):
-  return create_borrow_request(db, borrower_account, vehicle_id=payload.vehicle_id)
+  events: list[BorrowingNotificationEvent] = []
+  response = create_borrow_request(
+    db, borrower_account, vehicle_id=payload.vehicle_id, notification_events=events
+  )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.post(
@@ -110,11 +132,17 @@ def create_my_borrow_request(
   response_model=BorrowRequestCancelled,
 )
 def cancel_my_borrow_request(
+  background_tasks: BackgroundTasks,
   request_id: int = Path(ge=1),
   db: Session = Depends(get_db),
   borrower_account: Account = Depends(require_approved_driver),
 ):
-  return cancel_borrow_request(db, borrower_account, request_id=request_id)
+  events: list[BorrowingNotificationEvent] = []
+  response = cancel_borrow_request(
+    db, borrower_account, request_id=request_id, notification_events=events
+  )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.get("/requests/mine", response_model=BorrowRequestMineResponse)
@@ -154,17 +182,22 @@ def get_incoming_borrow_requests(
   response_model=BorrowRequestDecisionResponse,
 )
 def approve_my_incoming_borrow_request(
+  background_tasks: BackgroundTasks,
   request_id: int = Path(ge=1),
   payload: BorrowRequestDecision | None = None,
   db: Session = Depends(get_db),
   owner_account: Account = Depends(require_approved_driver),
 ):
-  return approve_borrow_request(
+  events: list[BorrowingNotificationEvent] = []
+  response = approve_borrow_request(
     db,
     owner_account,
     request_id=request_id,
     owner_message=payload.owner_message if payload is not None else None,
+    notification_events=events,
   )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.post(
@@ -173,16 +206,21 @@ def approve_my_incoming_borrow_request(
 )
 def reject_my_incoming_borrow_request(
   payload: BorrowRequestReject,
+  background_tasks: BackgroundTasks,
   request_id: int = Path(ge=1),
   db: Session = Depends(get_db),
   owner_account: Account = Depends(require_approved_driver),
 ):
-  return reject_borrow_request(
+  events: list[BorrowingNotificationEvent] = []
+  response = reject_borrow_request(
     db,
     owner_account,
     request_id=request_id,
     owner_message=payload.owner_message,
+    notification_events=events,
   )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.post(
@@ -190,11 +228,17 @@ def reject_my_incoming_borrow_request(
   response_model=BorrowRequestReturnResponse,
 )
 def return_my_borrowed_vehicle(
+  background_tasks: BackgroundTasks,
   request_id: int = Path(ge=1),
   db: Session = Depends(get_db),
   borrower_account: Account = Depends(require_approved_driver),
 ):
-  return request_borrow_return(db, borrower_account, request_id=request_id)
+  events: list[BorrowingNotificationEvent] = []
+  response = request_borrow_return(
+    db, borrower_account, request_id=request_id, notification_events=events
+  )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response
 
 
 @router.post(
@@ -202,14 +246,19 @@ def return_my_borrowed_vehicle(
   response_model=BorrowRequestConfirmReturnResponse,
 )
 def confirm_my_borrowed_vehicle_return(
+  background_tasks: BackgroundTasks,
   request_id: int = Path(ge=1),
   payload: BorrowRequestReturnConfirmed | None = None,
   db: Session = Depends(get_db),
   owner_account: Account = Depends(require_approved_driver),
 ):
-  return confirm_borrow_return(
+  events: list[BorrowingNotificationEvent] = []
+  response = confirm_borrow_return(
     db,
     owner_account,
     request_id=request_id,
     note=payload.note if payload is not None else None,
+    notification_events=events,
   )
+  _schedule_borrowing_notifications(background_tasks, events)
+  return response

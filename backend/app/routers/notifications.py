@@ -15,7 +15,13 @@ router = APIRouter()
 # ---------- Targeted notifications ----------
 
 async def send_targeted_notification(
-  db: Session, recipient_id: int, notification_type: NotificationType, message: str
+  db: Session,
+  recipient_id: int,
+  notification_type: NotificationType,
+  message: str,
+  *,
+  reference_type: str | None = None,
+  reference_id: int | None = None,
 ) -> Notification:
   """Called from other routers (e.g. suspend_driver) — not exposed
   directly as an endpoint. Persists the notification AND pushes it live
@@ -24,12 +30,14 @@ async def send_targeted_notification(
     recipient_id=recipient_id,
     notification_type=notification_type,
     message=message,
+    reference_type=reference_type,
+    reference_id=reference_id,
   )
   db.add(notification)
   db.commit()
   db.refresh(notification)
 
-  await manager.send_to(recipient_id, {
+  payload = {
     "type": "notification",
     "data": {
       "notification_id": notification.notification_id,
@@ -37,7 +45,11 @@ async def send_targeted_notification(
       "message": notification.message,
       "created_at": notification.created_at.isoformat(),
     },
-  })
+  }
+  if reference_type is not None and reference_id is not None:
+    payload["data"]["reference_type"] = reference_type
+    payload["data"]["reference_id"] = reference_id
+  await manager.send_to(recipient_id, payload)
 
   return notification
 

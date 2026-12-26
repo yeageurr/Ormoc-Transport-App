@@ -24,6 +24,16 @@ from app.schemas.borrow_request import (
   IncomingBorrowRequestResponse,
 )
 from app.schemas.validators import mask_license_number, philippine_date_from_stored_datetime
+from app.services.borrowing_notifications import (
+  BorrowingNotificationEvent,
+  REQUEST_APPROVED_FOR_BORROWER,
+  REQUEST_AUTO_REJECTED_FOR_BORROWER,
+  REQUEST_CANCELLED_FOR_OWNER,
+  REQUEST_CREATED_FOR_OWNER,
+  REQUEST_REJECTED_FOR_BORROWER,
+  RETURN_CONFIRMED_FOR_BORROWER,
+  RETURN_REQUESTED_FOR_OWNER,
+)
 
 
 BORROW_VEHICLE_NOT_FOUND = "Vehicle not found."
@@ -116,7 +126,7 @@ def _build_auto_reject_requests_statement(vehicle_id: int, approved_request_id: 
       owner_message=BORROW_AUTO_REJECT_MESSAGE,
       decided_at=func.now(),
     )
-    .returning(VehicleBorrowRequest.request_id)
+    .returning(VehicleBorrowRequest.request_id, VehicleBorrowRequest.borrower_id)
   )
 
 
@@ -305,11 +315,34 @@ def _borrow_request_audit(
   )
 
 
+def _user_notification_event(
+  recipient_user_id: int, request_id: int, message: str
+) -> BorrowingNotificationEvent:
+  return {
+    "recipient_user_id": recipient_user_id,
+    "recipient_vehicle_id": None,
+    "request_id": request_id,
+    "message": message,
+  }
+
+
+def _vehicle_owner_notification_event(
+  vehicle_id: int, request_id: int, message: str
+) -> BorrowingNotificationEvent:
+  return {
+    "recipient_user_id": None,
+    "recipient_vehicle_id": vehicle_id,
+    "request_id": request_id,
+    "message": message,
+  }
+
+
 def create_borrow_request(
   db: Session,
   borrower_account: Account,
   *,
   vehicle_id: int,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestCreated:
   # Lock order is deliberate: vehicle first, then the caller's user row.
   vehicle = db.execute(_vehicle_lock_statement(vehicle_id)).scalars().first()
@@ -376,6 +409,7 @@ def create_borrow_request(
     borrower_id=borrower.user_id,
     status="pending",
   )
+  owner_user_id = vehicle.owner_id
   try:
     db.add(request)
     db.flush()
@@ -391,6 +425,10 @@ def create_borrow_request(
       )
     )
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _user_notification_event(owner_user_id, request_id, REQUEST_CREATED_FOR_OWNER)
+      )
   except IntegrityError as exc:
     db.rollback()
     raise HTTPException(
@@ -414,6 +452,7 @@ def cancel_borrow_request(
   borrower_account: Account,
   *,
   request_id: int,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestCancelled:
   borrower = db.query(User).filter(User.account_id == borrower_account.account_id).first()
   if borrower is None:
@@ -447,6 +486,7 @@ def cancel_borrow_request(
       .filter(VehicleBorrowRequest.request_id == request_id)
       .first()
     )
+    cancelled_vehicle_id = request.vehicle_id
     decided_at = request.decided_at
     db.add(
       _borrow_request_audit(
@@ -458,6 +498,12 @@ def cancel_borrow_request(
       )
     )
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _vehicle_owner_notification_event(
+          cancelled_vehicle_id, request_id, REQUEST_CANCELLED_FOR_OWNER
+        )
+      )
   except HTTPException:
     db.rollback()
     raise
@@ -488,6 +534,7 @@ def approve_borrow_request(
   *,
   request_id: int,
   owner_message: str | None,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestDecisionResponse:
   owner, initial_request = _review_request_context(db, owner_account, request_id)
   vehicle = _lock_review_vehicle(db, initial_request.vehicle_id)
@@ -542,12 +589,12 @@ def approve_borrow_request(
     if claim is None:
       raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING)
     decided_at = claim.decided_at
+    approved_borrower_user_id = borrower.user_id
 
-    auto_rejected_ids = list(
-      db.execute(_build_auto_reject_requests_statement(vehicle.vehicle_id, request_id))
-      .scalars()
-      .all()
-    )
+    auto_rejected_rows = db.execute(
+      _build_auto_reject_requests_statement(vehicle.vehicle_id, request_id)
+    ).mappings().all()
+    auto_rejected_ids = [row["request_id"] for row in auto_rejected_rows]
     db.add(
       VehicleBorrowerAssignment(
         vehicle_id=vehicle.vehicle_id,
@@ -575,6 +622,18 @@ def approve_borrow_request(
       )
     db.flush()
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _user_notification_event(
+          approved_borrower_user_id, request_id, REQUEST_APPROVED_FOR_BORROWER
+        )
+      )
+      notification_events.extend(
+        _user_notification_event(
+          row["borrower_id"], row["request_id"], REQUEST_AUTO_REJECTED_FOR_BORROWER
+        )
+        for row in auto_rejected_rows
+      )
   except HTTPException:
     db.rollback()
     raise
@@ -601,6 +660,7 @@ def reject_borrow_request(
   *,
   request_id: int,
   owner_message: str,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestDecisionResponse:
   owner, initial_request = _review_request_context(db, owner_account, request_id)
   vehicle = _lock_review_vehicle(db, initial_request.vehicle_id)
@@ -620,6 +680,7 @@ def reject_borrow_request(
     if claim is None:
       raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=BORROW_REQUEST_NOT_PENDING)
     decided_at = claim.decided_at
+    rejected_borrower_user_id = request.borrower_id
     db.add(
       _borrow_review_audit(
         account_id=owner_account.account_id,
@@ -629,6 +690,12 @@ def reject_borrow_request(
       )
     )
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _user_notification_event(
+          rejected_borrower_user_id, request_id, REQUEST_REJECTED_FOR_BORROWER
+        )
+      )
   except HTTPException:
     db.rollback()
     raise
@@ -677,6 +744,7 @@ def request_borrow_return(
   borrower_account: Account,
   *,
   request_id: int,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestReturnResponse:
   borrower = db.query(User).filter(User.account_id == borrower_account.account_id).first()
   if borrower is None:
@@ -718,6 +786,7 @@ def request_borrow_return(
       raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
     return_requested_at = claim.return_requested_at
+    owner_vehicle_id = vehicle.vehicle_id
     db.add(
       _borrow_request_audit(
         account_id=borrower_account.account_id,
@@ -728,6 +797,12 @@ def request_borrow_return(
       )
     )
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _vehicle_owner_notification_event(
+          owner_vehicle_id, request_id, RETURN_REQUESTED_FOR_OWNER
+        )
+      )
   except HTTPException:
     db.rollback()
     raise
@@ -748,6 +823,7 @@ def confirm_borrow_return(
   *,
   request_id: int,
   note: str | None,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> BorrowRequestConfirmReturnResponse:
   initial_request = _find_return_request(db, request_id)
   if initial_request is None:
@@ -786,6 +862,7 @@ def confirm_borrow_return(
       raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
     ended_at = claim.ended_at
+    returned_borrower_user_id = request.borrower_id
     deleted_assignment = db.execute(
       _build_return_assignment_delete_statement(
         vehicle.vehicle_id, request.borrower_id, request_id
@@ -803,6 +880,12 @@ def confirm_borrow_return(
       )
     )
     db.commit()
+    if notification_events is not None:
+      notification_events.append(
+        _user_notification_event(
+          returned_borrower_user_id, request_id, RETURN_CONFIRMED_FOR_BORROWER
+        )
+      )
   except HTTPException:
     db.rollback()
     raise

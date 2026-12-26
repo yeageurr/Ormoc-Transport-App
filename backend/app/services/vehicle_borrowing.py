@@ -24,6 +24,10 @@ from app.schemas.vehicle_borrowing import (
   VehiclePoolItem,
   VehiclePoolResponse,
 )
+from app.services.borrowing_notifications import (
+  BorrowingNotificationEvent,
+  REQUEST_AUTO_CANCELLED_FOR_BORROWER,
+)
 from app.core.permissions import get_driver_profile
 
 
@@ -263,13 +267,15 @@ def _build_cancel_pending_requests_statement(vehicle_id: int):
       VehicleBorrowRequest.status == "pending",
     )
     .values(status="cancelled", decided_at=func.now())
-    .returning(VehicleBorrowRequest.request_id)
+    .returning(VehicleBorrowRequest.request_id, VehicleBorrowRequest.borrower_id)
   )
 
 
 def unlist_owned_vehicle(
   db: Session,
   driver_account: Account,
+  *,
+  notification_events: list[BorrowingNotificationEvent] | None = None,
 ) -> VehicleListingResponse:
   driver = get_driver_profile(db, driver_account)
   vehicle = _owned_vehicle_for_update(db, driver.user_id)
@@ -287,9 +293,10 @@ def unlist_owned_vehicle(
 
   try:
     vehicle.is_listed_for_borrow = False
-    cancelled_request_ids = list(
-      db.execute(_build_cancel_pending_requests_statement(vehicle.vehicle_id)).scalars().all()
-    )
+    cancelled_request_rows = db.execute(
+      _build_cancel_pending_requests_statement(vehicle.vehicle_id)
+    ).mappings().all()
+    cancelled_request_ids = [row["request_id"] for row in cancelled_request_rows]
     db.add(
       _listing_audit(
         account_id=driver_account.account_id,
@@ -314,6 +321,16 @@ def unlist_owned_vehicle(
         )
       )
     db.commit()
+    if notification_events is not None:
+      notification_events.extend(
+        {
+          "recipient_user_id": row["borrower_id"],
+          "recipient_vehicle_id": None,
+          "request_id": row["request_id"],
+          "message": REQUEST_AUTO_CANCELLED_FOR_BORROWER,
+        }
+        for row in cancelled_request_rows
+      )
   except Exception:
     db.rollback()
     raise
