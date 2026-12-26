@@ -155,6 +155,7 @@ class DriverApplicationResubmitResponse(BaseModel):
 
 class DriverApplicationStatusResponse(BaseModel):
   application_status: Literal["pending", "approved", "rejected"]
+  has_selfie: bool
   submitted_at: datetime | None
   rejection_reason: str | None
   followup_available_at: datetime | None

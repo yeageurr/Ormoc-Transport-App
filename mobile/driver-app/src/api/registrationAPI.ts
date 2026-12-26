@@ -22,11 +22,13 @@ export interface DriverRegistrationResponse {
 export async function registerDriver(
   payload: DriverRegistrationRequest,
   photo?: LicensePhoto | null,
+  selfie?: LicensePhoto | null,
 ): Promise<DriverRegistrationResponse> {
-  if (photo) {
+  if (photo || selfie) {
     const form = new FormData();
     Object.entries(payload).forEach(([key, value]) => form.append(key, value));
-    form.append('license_photo', photo as unknown as Blob);
+    if (photo) form.append('license_photo', photo as unknown as Blob);
+    if (selfie) form.append('selfie', selfie as unknown as Blob);
     const { data } = await authClient.post<DriverRegistrationResponse>(
       '/auth/register-driver-with-license-photo',
       form,

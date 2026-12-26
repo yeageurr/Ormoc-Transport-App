@@ -191,6 +191,7 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
 ):
   user = SimpleNamespace(
     application_status=application_status,
+    selfie_photo_path="private/selfie.jpg" if application_status != "pending" else None,
     submitted_at=None,
     rejection_reason=stored_reason,
     last_followup_at=None,
@@ -219,6 +220,8 @@ def test_application_status_endpoint_returns_reason_only_for_rejected(
   assert response_data["followup_cooldown_until"] is None
   assert response_data["can_follow_up"] is False
   assert response_data["server_time"] == now
+  assert response_data["has_selfie"] is (application_status != "pending")
+  assert "selfie_photo_path" not in response_data
   details = (
     "first_name", "last_name", "contact_number", "email", "license_num",
     "license_expiry", "username",
@@ -249,6 +252,7 @@ def test_rejected_application_status_returns_license_expiry_as_manila_date(
 ):
   user = SimpleNamespace(
     application_status="rejected",
+    selfie_photo_path=None,
     submitted_at=None,
     rejection_reason="Please correct the details.",
     last_followup_at=None,

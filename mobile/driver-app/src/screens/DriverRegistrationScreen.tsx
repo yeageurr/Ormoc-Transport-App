@@ -20,6 +20,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { registerDriver, type DriverRegistrationRequest } from '@/api/registrationAPI';
 import LicenseExpiryPicker from '@/components/LicenseExpiryPicker';
 import LicensePhotoPicker from '@/components/LicensePhotoPicker';
+import SelfieCameraPicker from '@/components/SelfieCameraPicker';
 import type { LicensePhoto } from '@/types/licensePhoto';
 import {
   driverFieldFromUnknown,
@@ -51,6 +52,7 @@ export default function DriverRegistrationScreen() {
   const [licenseNumber, setLicenseNumber] = useState('');
   const [licenseExpiry, setLicenseExpiry] = useState('');
   const [licensePhoto, setLicensePhoto] = useState<LicensePhoto | null>(null);
+  const [selfiePhoto, setSelfiePhoto] = useState<LicensePhoto | null>(null);
   const [licensePhotoConsent, setLicensePhotoConsent] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -99,8 +101,12 @@ export default function DriverRegistrationScreen() {
         setError('Add a clear JPEG or PNG photo of your driver license.');
         return;
       }
+      if (!selfiePhoto) {
+        setError('Take a selfie before submitting your application.');
+        return;
+      }
       if (!licensePhotoConsent) {
-        setError('Please agree to the license photo consent before submitting.');
+        setError('Please agree to the photo consent before submitting.');
         return;
       }
 
@@ -117,7 +123,7 @@ export default function DriverRegistrationScreen() {
         password: submittedPassword,
       };
 
-      await registerDriver(payload, licensePhoto);
+      await registerDriver(payload, licensePhoto, selfiePhoto);
       setPassword('');
       setConfirmPassword('');
       Alert.alert(
@@ -140,6 +146,8 @@ export default function DriverRegistrationScreen() {
           setError(`${message || 'Too many registration attempts.'} ${getRetryAfterMessage(retryAfter)}`);
         } else if (statusCode === 413) {
           setError('Photo too large. Choose or take a photo that is 5 MiB or smaller.');
+        } else if (statusCode === 503) {
+          setError(message || 'Photo upload is temporarily unavailable. Please try again later.');
         } else if (statusCode === 422) {
           const details = errorBody?.details;
           if (Array.isArray(details)) {
@@ -244,6 +252,12 @@ export default function DriverRegistrationScreen() {
               onPhotoChange={setLicensePhoto}
               consentAccepted={licensePhotoConsent}
               onConsentChange={setLicensePhotoConsent}
+              required
+            />
+            <SelfieCameraPicker
+              photo={selfiePhoto}
+              onPhotoChange={setSelfiePhoto}
+              onConsentReset={() => setLicensePhotoConsent(false)}
               required
             />
 

@@ -74,6 +74,7 @@ def get_driver_application_status(
   available_at, cooldown_until, can_follow_up = _followup_times(driver, now)
   return DriverApplicationStatusResponse(
     application_status=driver.application_status,
+    has_selfie=driver.selfie_photo_path is not None,
     submitted_at=driver.submitted_at,
     rejection_reason=driver.rejection_reason if driver.application_status == "rejected" else None,
     followup_available_at=available_at,

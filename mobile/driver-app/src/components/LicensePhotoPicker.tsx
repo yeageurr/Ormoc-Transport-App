@@ -79,7 +79,7 @@ export default function LicensePhotoPicker({
       }
 
       onPhotoChange({ uri: processed.uri, name: 'driver-license.jpg', type: 'image/jpeg' });
-      if (photo) onConsentChange(false);
+      onConsentChange(false);
     } catch {
       setError('Could not prepare that photo. Choose a JPEG or PNG and try again.');
     } finally {
@@ -118,7 +118,7 @@ export default function LicensePhotoPicker({
           {consentAccepted ? <Text style={styles.checkmark}>✓</Text> : null}
         </View>
         <Text style={styles.consentText}>
-          {"I agree that my driver's license photo will be collected and stored, and reviewed by authorized administrators to verify my driver application."}
+          {"I agree that my driver's license photo and selfie will be collected and stored, and reviewed by authorized administrators to verify my identity and driver application."}
         </Text>
       </Pressable>
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}

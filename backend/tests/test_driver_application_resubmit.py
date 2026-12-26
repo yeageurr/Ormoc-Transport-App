@@ -294,6 +294,7 @@ def test_status_prefill_date_round_trips_unchanged_through_resubmit():
   original = datetime(2030, 1, 28, 16, 0, tzinfo=timezone.utc)
   status_driver = SimpleNamespace(
     application_status="rejected",
+    selfie_photo_path="private/selfie.jpg",
     submitted_at=None,
     rejection_reason="Please correct the details.",
     last_followup_at=None,

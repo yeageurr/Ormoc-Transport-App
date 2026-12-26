@@ -10,6 +10,8 @@ export type KnownApplicationStatus = Exclude<ApplicationStatus, 'unknown' | 'err
 
 export interface ApplicationStatusResponse {
   application_status: KnownApplicationStatus;
+  // Optional for compatibility with an older server response during rollout.
+  has_selfie?: boolean;
   submitted_at: string | null;
   rejection_reason: string | null;
   followup_available_at: string | null;
@@ -173,15 +175,17 @@ export async function sendDriverApplicationFollowup(): Promise<DriverApplication
 export async function resubmitDriverApplication(
   payload: DriverApplicationResubmitRequest,
   photo?: LicensePhoto | null,
+  selfie?: LicensePhoto | null,
 ): Promise<DriverApplicationResubmitResponse> {
-  if (photo) {
+  if (photo || selfie) {
     const form = new FormData();
     Object.entries(payload).forEach(([key, value]) => {
       if (value === undefined || (key === 'username' && value === null)) return;
       // The API treats an explicitly blank email as a request to clear it.
       form.append(key, key === 'email' && value === null ? '' : String(value));
     });
-    form.append('license_photo', photo as unknown as Blob);
+    if (photo) form.append('license_photo', photo as unknown as Blob);
+    if (selfie) form.append('selfie', selfie as unknown as Blob);
     const { data } = await authClient.post<DriverApplicationResubmitResponse>(
       '/users/me/application/resubmit-with-license-photo',
       form,

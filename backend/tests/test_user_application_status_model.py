@@ -2,6 +2,7 @@ from sqlalchemy import DateTime, Integer, String
 
 from app.database import Base
 from app.models.user import User
+from app.schemas.user import DriverApplicationStatusResponse
 
 
 def test_user_application_status_columns_and_constraints():
@@ -50,3 +51,27 @@ def test_user_application_status_columns_and_constraints():
     if constraint.name == "ck_users_application_status"
   )
   assert str(check.sqltext) == "application_status IN ('pending','approved','rejected')"
+
+
+def test_driver_application_status_response_exposes_selfie_presence_only():
+  assert DriverApplicationStatusResponse.model_fields["has_selfie"].annotation is bool
+  response = DriverApplicationStatusResponse(
+    application_status="rejected",
+    has_selfie=True,
+    submitted_at=None,
+    rejection_reason="Please resubmit.",
+    followup_available_at=None,
+    followup_cooldown_until=None,
+    can_follow_up=False,
+    server_time="2026-12-17T08:00:00Z",
+    first_name=None,
+    last_name=None,
+    contact_number=None,
+    email=None,
+    license_num=None,
+    license_expiry=None,
+    username=None,
+  )
+  response_data = response.model_dump()
+  assert response_data["has_selfie"] is True
+  assert "selfie_photo_path" not in response_data

@@ -49,6 +49,7 @@ class SharedUser:
     email="test@example.test",
     license_num="TEST123456789",
     license_expiry=None,
+    selfie_photo_path=None,
   ):
     self.user_id = user_id
     self.account_id = account_id
@@ -63,6 +64,7 @@ class SharedUser:
     self.email = email
     self.license_num = license_num
     self.license_expiry = license_expiry
+    self.selfie_photo_path = selfie_photo_path
 
   def snapshot(self):
     return SimpleNamespace(**self.__dict__)
@@ -329,6 +331,7 @@ def test_application_status_followup_fields_by_state(user, expected_status):
   )
 
   assert response.application_status == record.application_status
+  assert response.has_selfie is (record.selfie_photo_path is not None)
   assert response.submitted_at == record.submitted_at
   assert response.rejection_reason is None
   assert response.server_time == now

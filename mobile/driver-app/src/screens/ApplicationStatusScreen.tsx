@@ -22,6 +22,7 @@ import {
 } from '@/api/authAPI';
 import LicenseExpiryPicker from '@/components/LicenseExpiryPicker';
 import LicensePhotoPicker from '@/components/LicensePhotoPicker';
+import SelfieCameraPicker from '@/components/SelfieCameraPicker';
 import { useAuth } from '@/hooks/useAuth';
 import type { LicensePhoto } from '@/types/licensePhoto';
 import {
@@ -344,6 +345,7 @@ function ResubmitApplicationForm({
   const [banner, setBanner] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [licensePhoto, setLicensePhoto] = useState<LicensePhoto | null>(null);
+  const [selfiePhoto, setSelfiePhoto] = useState<LicensePhoto | null>(null);
   const [licensePhotoConsent, setLicensePhotoConsent] = useState(false);
   const [needsStatusCheck, setNeedsStatusCheck] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(false);
@@ -428,8 +430,12 @@ function ResubmitApplicationForm({
     setIsSubmitting(true);
 
     try {
-      if (licensePhoto && !licensePhotoConsent) {
-        setBanner('Please agree to the license photo consent before submitting.');
+      if (initialDetails.has_selfie === false && !selfiePhoto) {
+        setBanner('Take a selfie before resubmitting your application.');
+        return;
+      }
+      if ((licensePhoto || selfiePhoto) && !licensePhotoConsent) {
+        setBanner('Please agree to the photo consent before submitting.');
         return;
       }
       const validationErrors = validateDriverProfileFields(values);
@@ -438,7 +444,7 @@ function ResubmitApplicationForm({
         return;
       }
 
-      await resubmitDriverApplication(buildChangedPayload(), licensePhoto);
+      await resubmitDriverApplication(buildChangedPayload(), licensePhoto, selfiePhoto);
       const status = await refreshStatusSafely();
       if (!mounted.current) return;
       if (status === 'pending') {
@@ -497,6 +503,10 @@ function ResubmitApplicationForm({
         }
       } else if (isAxiosError(error) && error.response?.status === 413) {
         setBanner('Photo too large. Choose or take a photo that is 5 MiB or smaller.');
+      } else if (isAxiosError(error) && error.response?.status === 429) {
+        setBanner(retryAfterMessage(error.response.headers?.['retry-after']));
+      } else if (isAxiosError(error) && error.response?.status === 503) {
+        setBanner(responseMessage(error) ?? 'Photo upload is temporarily unavailable. Please try again later.');
       } else {
         setBanner(message || 'Could not submit your application. Please try again.');
       }
@@ -573,6 +583,13 @@ function ResubmitApplicationForm({
               consentAccepted={licensePhotoConsent}
               onConsentChange={setLicensePhotoConsent}
               required={false}
+            />
+            <SelfieCameraPicker
+              photo={selfiePhoto}
+              onPhotoChange={setSelfiePhoto}
+              onConsentReset={() => setLicensePhotoConsent(false)}
+              required={initialDetails.has_selfie === false}
+              hasSelfieOnFile={initialDetails.has_selfie === true}
             />
             {banner ? <Text accessibilityRole="alert" style={styles.errorBanner}>{banner}</Text> : null}
             <Pressable
