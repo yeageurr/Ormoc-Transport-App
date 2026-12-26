@@ -86,7 +86,11 @@ def get_driver_application(db: Session, user_id: int) -> DriverApplicationDetail
   if user is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=DRIVER_APPLICATION_NOT_FOUND)
   return DriverApplicationDetail.model_validate(
-    {**_application_item(user).model_dump(), "has_license_photo": bool(user.license_photo_path)}
+    {
+      **_application_item(user).model_dump(),
+      "has_license_photo": bool(user.license_photo_path),
+      "has_selfie": bool(user.selfie_photo_path),
+    }
   )
 
 
@@ -110,6 +114,30 @@ def get_driver_application_license_photo_url(
     raise HTTPException(
       status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
       detail="License photo storage is unavailable.",
+    ) from exc
+  return DriverApplicationLicensePhotoUrlResponse(url=url, expires_in=60)
+
+
+def get_driver_application_selfie_url(
+  db: Session,
+  user_id: int,
+) -> DriverApplicationLicensePhotoUrlResponse:
+  user = _build_driver_application_lookup_query(db, user_id).first()
+  if user is None:
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=DRIVER_APPLICATION_NOT_FOUND)
+  if not user.selfie_photo_path:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail="Driver application selfie not found.",
+    )
+  from app.services.license_photo_storage import create_selfie_signed_url
+
+  try:
+    url = create_selfie_signed_url(user.selfie_photo_path, expires_in=60)
+  except Exception as exc:
+    raise HTTPException(
+      status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+      detail="Driver photo storage is unavailable.",
     ) from exc
   return DriverApplicationLicensePhotoUrlResponse(url=url, expires_in=60)
 

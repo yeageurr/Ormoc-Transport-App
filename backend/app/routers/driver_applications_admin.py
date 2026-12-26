@@ -19,6 +19,7 @@ from app.services.driver_applications_admin import (
   approve_driver_application,
   get_driver_application,
   get_driver_application_license_photo_url,
+  get_driver_application_selfie_url,
   list_driver_applications,
   reject_driver_application,
 )
@@ -66,6 +67,20 @@ def get_application_license_photo(
 ):
   response.headers["Cache-Control"] = "no-store"
   return get_driver_application_license_photo_url(db, user_id)
+
+
+@router.get(
+  "/{user_id}/selfie",
+  response_model=DriverApplicationLicensePhotoUrlResponse,
+)
+def get_application_selfie(
+  user_id: int,
+  response: Response,
+  db: Session = Depends(get_db),
+  admin: Account = Depends(require_role(AccountRole.ADMIN)),
+):
+  response.headers["Cache-Control"] = "no-store"
+  return get_driver_application_selfie_url(db, user_id)
 
 
 @router.post("/{user_id}/approve", response_model=DriverApplicationReviewResponse)

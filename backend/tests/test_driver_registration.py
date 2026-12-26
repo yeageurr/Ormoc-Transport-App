@@ -731,6 +731,153 @@ def test_photo_upload_failure_rolls_back_without_adding_registration_rows(monkey
   assert deleted == ["driver-applications/random.jpg"]
 
 
+def test_registration_uploads_selfie_to_private_path(monkeypatch):
+  uploads = []
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_selfie_photo_path", lambda: "driver-selfies/random.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_selfie_photo", lambda path, content: uploads.append((path, content)))
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_selfie_photo", lambda _path: None)
+  db = FakeSession()
+  driver = driver_registration.register_driver(db, _payload(), selfie=b"normalized-selfie")
+  assert uploads == [("driver-selfies/random.jpg", b"normalized-selfie")]
+  assert driver.selfie_photo_path == "driver-selfies/random.jpg"
+  assert driver.license_photo_path is None
+
+
+def test_selfie_upload_failure_attempts_cleanup_for_both_objects(monkeypatch, caplog):
+  deleted = []
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_license_photo_path", lambda: "driver-applications/license.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_selfie_photo_path", lambda: "driver-selfies/selfie.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_license_photo", lambda *_args: None)
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "upload_selfie_photo",
+    lambda *_args: (_ for _ in ()).throw(RuntimeError("private selfie error")),
+  )
+
+  def delete_license(path):
+    deleted.append(("license", path))
+    raise RuntimeError("private delete failure")
+
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_license_photo", delete_license)
+  monkeypatch.setattr(
+    driver_registration.license_photo_storage,
+    "delete_selfie_photo",
+    lambda path: deleted.append(("selfie", path)),
+  )
+  db = FakeSession()
+  with pytest.raises(HTTPException) as caught:
+    driver_registration.register_driver(db, _payload(), b"license", selfie=b"selfie")
+  assert caught.value.status_code == 503
+  assert deleted == [
+    ("license", "driver-applications/license.jpg"),
+    ("selfie", "driver-selfies/selfie.jpg"),
+  ]
+  assert "RuntimeError" in caplog.text
+  assert "private delete failure" not in caplog.text
+  assert db.added == []
+
+
+def _fresh_photo_path_session(user):
+  class Query:
+    def filter(self, *_conditions):
+      return self
+
+    def first(self):
+      return user
+
+  class FreshSession:
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *_args):
+      return False
+
+    def query(self, _model):
+      return Query()
+
+  return FreshSession()
+
+
+def _registration_session_with_commit_error():
+  class CommitErrorSession(FakeSession):
+    def commit(self):
+      self.commit_count += 1
+      raise RuntimeError("simulated uncertain registration commit")
+
+  return CommitErrorSession()
+
+
+def test_registration_commit_error_with_saved_both_photo_paths_keeps_both_objects(monkeypatch):
+  deleted = []
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_license_photo_path", lambda: "new/license.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_selfie_photo_path", lambda: "new/selfie.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_license_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_selfie_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_license_photo", deleted.append)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_selfie_photo", deleted.append)
+  db = _registration_session_with_commit_error()
+  saved_user = SimpleNamespace(
+    license_photo_path="new/license.jpg",
+    selfie_photo_path="new/selfie.jpg",
+  )
+  monkeypatch.setattr(driver_registration, "SessionLocal", lambda: _fresh_photo_path_session(saved_user))
+
+  driver = driver_registration.register_driver(
+    db,
+    _payload(),
+    license_photo=b"license",
+    selfie=b"selfie",
+  )
+
+  assert driver.license_photo_path == "new/license.jpg"
+  assert driver.selfie_photo_path == "new/selfie.jpg"
+  assert deleted == []
+
+
+def test_registration_commit_error_with_no_saved_row_deletes_both_new_objects(monkeypatch):
+  deleted = []
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_license_photo_path", lambda: "new/license.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_selfie_photo_path", lambda: "new/selfie.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_license_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_selfie_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_license_photo", deleted.append)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_selfie_photo", deleted.append)
+  db = _registration_session_with_commit_error()
+  monkeypatch.setattr(driver_registration, "SessionLocal", lambda: _fresh_photo_path_session(None))
+
+  with pytest.raises(RuntimeError, match="uncertain registration commit"):
+    driver_registration.register_driver(db, _payload(), license_photo=b"license", selfie=b"selfie")
+
+  assert deleted == ["new/license.jpg", "new/selfie.jpg"]
+
+
+def test_registration_commit_error_with_failed_fresh_read_keeps_both_new_objects(monkeypatch, caplog):
+  deleted = []
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_license_photo_path", lambda: "new/license.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "new_selfie_photo_path", lambda: "new/selfie.jpg")
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_license_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "upload_selfie_photo", lambda *_args: None)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_license_photo", deleted.append)
+  monkeypatch.setattr(driver_registration.license_photo_storage, "delete_selfie_photo", deleted.append)
+  monkeypatch.setattr(
+    driver_registration,
+    "SessionLocal",
+    lambda: (_ for _ in ()).throw(OSError("private re-read error")),
+  )
+
+  with pytest.raises(RuntimeError, match="uncertain registration commit"):
+    driver_registration.register_driver(
+      _registration_session_with_commit_error(),
+      _payload(),
+      license_photo=b"license",
+      selfie=b"selfie",
+    )
+
+  assert deleted == []
+  assert "OSError" in caplog.text
+  assert "private re-read error" not in caplog.text
+
+
 def test_database_failure_after_photo_upload_rolls_back_and_deletes_object(monkeypatch):
   uploaded = []
   deleted = []

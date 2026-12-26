@@ -43,6 +43,11 @@ def new_license_photo_path() -> str:
   return f"driver-applications/{token_urlsafe(32)}.jpg"
 
 
+def new_selfie_photo_path() -> str:
+  """Create an opaque private path for an applicant selfie."""
+  return f"driver-selfies/{token_urlsafe(32)}.jpg"
+
+
 def upload_license_photo(path: str, content: bytes) -> None:
   supabase_url, service_key = _storage_config()
   try:
@@ -55,6 +60,16 @@ def upload_license_photo(path: str, content: bytes) -> None:
     response.raise_for_status()
   except requests.RequestException:
     raise LicensePhotoStorageError() from None
+
+
+def upload_selfie_photo(path: str, content: bytes) -> None:
+  """Upload a normalized selfie JPEG into the private photo bucket."""
+  upload_license_photo(path, content)
+
+
+def delete_selfie_photo(path: str) -> None:
+  """Delete a selfie object from the shared private photo bucket."""
+  delete_license_photo(path)
 
 
 def delete_license_photo(path: str) -> None:
@@ -92,3 +107,8 @@ def create_license_photo_signed_url(path: str, expires_in: int = 60) -> str:
   if signed_url.startswith("/storage/v1/"):
     return urljoin(f"{supabase_url}/", signed_url.lstrip("/"))
   return urljoin(f"{supabase_url}/storage/v1/", signed_url.lstrip("/"))
+
+
+def create_selfie_signed_url(path: str, expires_in: int = 60) -> str:
+  """Sign a private selfie object using the shared private photo bucket."""
+  return create_license_photo_signed_url(path, expires_in=expires_in)

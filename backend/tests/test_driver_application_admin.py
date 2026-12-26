@@ -602,10 +602,11 @@ def test_list_and_detail_review_items_include_both_ids_and_only_review_fields():
     "last_followup_at", "reviewed_at", "rejection_reason",
   }
   assert set(listed.model_dump()) == expected
-  assert set(detail.model_dump()) == expected | {"has_license_photo"}
+  assert set(detail.model_dump()) == expected | {"has_license_photo", "has_selfie"}
   assert (listed.user_id, listed.driver_id) == (user.user_id, user.driver_id)
   assert (detail.user_id, detail.driver_id) == (user.user_id, user.driver_id)
   assert detail.has_license_photo is False
+  assert detail.has_selfie is False
   assert not {"password_hash", "access_token", "profile_photo_path", "license_photo_path"} & expected
 
 
@@ -615,6 +616,73 @@ def test_admin_application_detail_reports_photo_presence_without_path(monkeypatc
   detail = get_driver_application(FakeDB([(account, user)]), user.user_id)
   assert detail.has_license_photo is True
   assert "license_photo_path" not in detail.model_dump()
+
+
+def test_admin_application_detail_reports_selfie_presence_without_path():
+  _, user = make_pair(user_id=721, status="rejected")
+  user.selfie_photo_path = "private/selfie.jpg"
+  detail = get_driver_application(FakeDB([(user.account, user)]), user.user_id)
+  assert detail.has_selfie is True
+  assert "selfie_photo_path" not in detail.model_dump()
+
+
+def test_admin_selfie_url_is_short_lived_and_no_store(monkeypatch):
+  admin, _ = make_pair(user_id=731, role=AccountRole.ADMIN)
+  _, user = make_pair(user_id=732, status="rejected")
+  user.selfie_photo_path = "private/opaque-selfie.jpg"
+  monkeypatch.setattr(
+    license_photo_storage,
+    "create_selfie_signed_url",
+    lambda path, expires_in: "https://storage.invalid/selfie" if (path, expires_in) == ("private/opaque-selfie.jpg", 60) else None,
+  )
+  response = actual_route_request(
+    "GET",
+    f"/admin/driver-applications/{user.user_id}/selfie",
+    db=FakeDB([(admin, admin), (user.account, user)]),
+    account=admin,
+  )
+  assert response.status_code == 200
+  assert response.json() == {"url": "https://storage.invalid/selfie", "expires_in": 60}
+  assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("has_applicant", [False, True])
+def test_admin_selfie_url_404s_for_non_applicant_or_missing_photo(has_applicant):
+  admin, _ = make_pair(user_id=733, role=AccountRole.ADMIN)
+  pairs = []
+  if has_applicant:
+    _, user = make_pair(user_id=734, status="pending")
+    pairs.append((user.account, user))
+    user_id = user.user_id
+  else:
+    user_id = 9999
+  response = actual_route_request(
+    "GET",
+    f"/admin/driver-applications/{user_id}/selfie",
+    db=FakeDB([(admin, admin), *pairs]),
+    account=admin,
+  )
+  assert response.status_code == 404
+
+
+def test_admin_selfie_storage_failure_is_sanitized(monkeypatch):
+  admin, _ = make_pair(user_id=735, role=AccountRole.ADMIN)
+  _, user = make_pair(user_id=736, status="pending")
+  user.selfie_photo_path = "private/do-not-return.jpg"
+
+  def fail_sign(*_args, **_kwargs):
+    raise RuntimeError("secret provider response")
+
+  monkeypatch.setattr(license_photo_storage, "create_selfie_signed_url", fail_sign)
+  response = actual_route_request(
+    "GET",
+    f"/admin/driver-applications/{user.user_id}/selfie",
+    db=FakeDB([(admin, admin), (user.account, user)]),
+    account=admin,
+  )
+  assert response.status_code == 503
+  assert "private/do-not-return.jpg" not in response.text
+  assert "secret provider response" not in response.text
 
 
 def test_admin_license_photo_url_is_short_lived_and_no_store(monkeypatch):
@@ -810,6 +878,7 @@ def test_admin_endpoints_reject_unauthenticated_and_non_admin_requests():
     ("GET", "/admin/driver-applications", None),
     ("GET", "/admin/driver-applications/41", None),
     ("GET", "/admin/driver-applications/41/license-photo", None),
+    ("GET", "/admin/driver-applications/41/selfie", None),
     ("POST", "/admin/driver-applications/41/approve", None),
     ("POST", "/admin/driver-applications/41/reject", {"reason": "Review reason"}),
   ],

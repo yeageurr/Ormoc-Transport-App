@@ -41,7 +41,10 @@ from app.services.driver_application_followup import (
   get_driver_application_status,
   send_driver_application_followup,
 )
-from app.services.driver_application_resubmit import resubmit_driver_application
+from app.services.driver_application_resubmit import (
+  ensure_driver_application_rejected,
+  resubmit_driver_application,
+)
 from app.schemas.validators import philippine_date_from_stored_datetime
 
 router = APIRouter()
@@ -368,38 +371,46 @@ def resubmit_my_application(
 def resubmit_my_application_with_license_photo(
   payload: DriverApplicationResubmitRequest = Depends(parse_driver_application_resubmit_form),
   license_photo: UploadFile | None = File(default=None),
+  selfie: UploadFile | None = File(default=None),
   db: Session = Depends(get_db),
   current_driver: Account = Depends(require_role(AccountRole.DRIVER)),
 ) -> DriverApplicationResubmitResponse:
-  normalized_photo = None
-  if license_photo is not None:
-    try:
-      source = license_photo.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
-      if len(source) > MAX_LICENSE_PHOTO_BYTES:
-        raise HTTPException(
-          status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-          detail="License photo must be 5 MiB or smaller.",
-        )
-      normalized_photo = normalize_license_photo(source)
-    except LicensePhotoTooLarge as exc:
-      raise HTTPException(
-        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-        detail=str(exc),
-      ) from exc
-    except LicensePhotoInvalid as exc:
-      raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail=str(exc),
-      ) from exc
-    finally:
-      license_photo.file.close()
+  ensure_driver_application_rejected(db, current_driver)
+  normalized_photo = _normalize_resubmit_upload(license_photo, "License photo")
+  normalized_selfie = _normalize_resubmit_upload(selfie, "Selfie")
 
   return resubmit_driver_application(
     db,
     current_driver,
     payload,
     license_photo=normalized_photo,
+    selfie=normalized_selfie,
   )
+
+
+def _normalize_resubmit_upload(upload: UploadFile | None, label: str) -> bytes | None:
+  if upload is None:
+    return None
+  try:
+    source = upload.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
+    if len(source) > MAX_LICENSE_PHOTO_BYTES:
+      raise HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=f"{label} must be 5 MiB or smaller.",
+      )
+    return normalize_license_photo(source, file_label=label)
+  except LicensePhotoTooLarge as exc:
+    raise HTTPException(
+      status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+      detail=str(exc),
+    ) from exc
+  except LicensePhotoInvalid as exc:
+    raise HTTPException(
+      status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+      detail=str(exc),
+    ) from exc
+  finally:
+    upload.file.close()
 
 
 # Endpoint for an admin checking a driver profile

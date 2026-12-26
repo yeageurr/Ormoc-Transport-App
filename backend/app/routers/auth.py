@@ -170,6 +170,7 @@ def register_driver_account_with_license_photo(
   username: str | None = Form(default=None),
   email: str | None = Form(default=None),
   license_photo: UploadFile | None = File(default=None),
+  selfie: UploadFile | None = File(default=None),
   db: Session = Depends(get_db),
 ):
   """Register a driver from multipart form data with an optional license photo."""
@@ -187,34 +188,43 @@ def register_driver_account_with_license_photo(
   except ValidationError as exc:
     raise RequestValidationError(exc.errors()) from exc
 
-  normalized_photo = None
-  if license_photo is not None:
-    try:
-      source = license_photo.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
-      if len(source) > MAX_LICENSE_PHOTO_BYTES:
-        raise HTTPException(
-          status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-          detail="License photo must be 5 MiB or smaller.",
-        )
-      normalized_photo = normalize_license_photo(source)
-    except LicensePhotoTooLarge as exc:
-      raise HTTPException(
-        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-        detail=str(exc),
-      ) from exc
-    except LicensePhotoInvalid as exc:
-      raise HTTPException(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-        detail=str(exc),
-      ) from exc
-    finally:
-      license_photo.file.close()
-
-  driver = register_driver(db, payload, license_photo=normalized_photo)
+  normalized_photo = _normalize_registration_upload(license_photo, "License photo")
+  normalized_selfie = _normalize_registration_upload(selfie, "Selfie")
+  driver = register_driver(
+    db,
+    payload,
+    license_photo=normalized_photo,
+    selfie=normalized_selfie,
+  )
   return DriverRegistrationResponse(
     driver_id=driver.driver_id,
     application_status=driver.application_status,
   )
+
+
+def _normalize_registration_upload(upload: UploadFile | None, label: str) -> bytes | None:
+  if upload is None:
+    return None
+  try:
+    source = upload.file.read(MAX_LICENSE_PHOTO_BYTES + 1)
+    if len(source) > MAX_LICENSE_PHOTO_BYTES:
+      raise HTTPException(
+        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        detail=f"{label} must be 5 MiB or smaller.",
+      )
+    return normalize_license_photo(source, file_label=label)
+  except LicensePhotoTooLarge as exc:
+    raise HTTPException(
+      status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+      detail=str(exc),
+    ) from exc
+  except LicensePhotoInvalid as exc:
+    raise HTTPException(
+      status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+      detail=str(exc),
+    ) from exc
+  finally:
+    upload.file.close()
 
 
 @router.post("/login")

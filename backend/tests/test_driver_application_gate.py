@@ -592,6 +592,7 @@ ADMIN_ONLY_ROUTE_ALLOWLIST = {
   ("GET", "/admin/driver-applications"),
   ("GET", "/admin/driver-applications/{user_id}"),
   ("GET", "/admin/driver-applications/{user_id}/license-photo"),
+  ("GET", "/admin/driver-applications/{user_id}/selfie"),
   ("POST", "/admin/driver-applications/{user_id}/approve"),
   ("POST", "/admin/driver-applications/{user_id}/reject"),
   ("PATCH", "/accounts/drivers/{user_id}/suspend"),

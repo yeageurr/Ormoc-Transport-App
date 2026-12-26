@@ -1,6 +1,7 @@
 import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
 from pydantic import ValidationError
+from starlette.datastructures import UploadFile
 
 from app.core.permissions import get_current_account, require_approved_account, require_approved_driver, require_role
 from app.enums import AccountRole, AccountStatus
@@ -89,8 +91,10 @@ class FakeSession:
     fail_commit=False,
     claim_returns_none=False,
     license_photo_path=None,
+    selfie_photo_path=None,
     saved_commit_then_error=False,
     stale_photo_path=None,
+    stale_selfie_path=None,
   ):
     now = datetime(2026, 12, 17, 4, 0, tzinfo=timezone.utc)
     self.account = SimpleNamespace(
@@ -119,6 +123,7 @@ class FakeSession:
       reviewed_by=77,
       reviewed_at=now,
       license_photo_path=license_photo_path,
+      selfie_photo_path=selfie_photo_path,
     )
     self.database_now = datetime(2026, 12, 17, 5, 0, tzinfo=timezone.utc)
     self.conflicts = {}
@@ -127,6 +132,7 @@ class FakeSession:
     self.claim_returns_none = claim_returns_none
     self.saved_commit_then_error = saved_commit_then_error
     self.stale_photo_path = stale_photo_path
+    self.stale_selfie_path = stale_selfie_path
     self.claim_statements = []
     self.statements = []
     self.added = []
@@ -147,10 +153,13 @@ class FakeSession:
       self.claim_statements.append(statement)
       if self.stale_photo_path is not None:
         self.driver.license_photo_path = self.stale_photo_path
+      if self.stale_selfie_path is not None:
+        self.driver.selfie_photo_path = self.stale_selfie_path
       if (
         self.claim_returns_none
         or self.driver.application_status != "rejected"
         or self.driver.license_photo_path != self._initial_driver["license_photo_path"]
+        or self.driver.selfie_photo_path != self._initial_driver["selfie_photo_path"]
       ):
         return FakeResult(None)
       self._apply_values(self.driver, statement)
@@ -196,8 +205,14 @@ def _payload(**values):
   return DriverApplicationResubmitRequest(**values)
 
 
-def _resubmit(db, payload=None, license_photo=None):
-  return resubmit_driver_application(db, db.account, payload or _payload(), license_photo=license_photo)
+def _resubmit(db, payload=None, license_photo=None, selfie=None):
+  return resubmit_driver_application(
+    db,
+    db.account,
+    payload or _payload(),
+    license_photo=license_photo,
+    selfie=selfie,
+  )
 
 
 def _assert_pending_response(response):
@@ -607,11 +622,21 @@ def test_claim_statement_uses_null_safe_old_photo_condition():
   statement = build_resubmit_claim_statement(33, None)
   sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
   assert "license_photo_path IS NULL" in sql
+  assert "selfie_photo_path IS NULL" in sql
+
+
+def test_claim_statement_guards_both_photo_paths_and_status():
+  statement = build_resubmit_claim_statement(33, "old/license.jpg", "old/selfie.jpg")
+  sql = str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+  assert "application_status = 'rejected'" in sql
+  assert "license_photo_path = 'old/license.jpg'" in sql
+  assert "selfie_photo_path = 'old/selfie.jpg'" in sql
 
 
 def _fake_photo_storage(monkeypatch, *, upload_error=None, delete_error=None):
   calls = {"uploads": [], "deletes": []}
   monkeypatch.setattr(license_photo_storage, "new_license_photo_path", lambda: "new/private/photo.jpg")
+  monkeypatch.setattr(license_photo_storage, "new_selfie_photo_path", lambda: "new/private/selfie.jpg")
 
   def upload(path, content):
     calls["uploads"].append((path, content))
@@ -624,8 +649,83 @@ def _fake_photo_storage(monkeypatch, *, upload_error=None, delete_error=None):
       raise delete_error
 
   monkeypatch.setattr(license_photo_storage, "upload_license_photo", upload)
+  monkeypatch.setattr(license_photo_storage, "upload_selfie_photo", upload)
   monkeypatch.setattr(license_photo_storage, "delete_license_photo", delete)
+  monkeypatch.setattr(license_photo_storage, "delete_selfie_photo", delete)
   return calls
+
+
+@pytest.mark.parametrize(
+  "new_license,new_selfie,expected_license,expected_selfie,expected_deletes",
+  [
+    (None, b"new-selfie", "old/private/license.jpg", "new/private/selfie.jpg", ["old/private/selfie.jpg"]),
+    (b"new-license", None, "new/private/photo.jpg", "old/private/selfie.jpg", ["old/private/license.jpg"]),
+    (b"new-license", b"new-selfie", "new/private/photo.jpg", "new/private/selfie.jpg", ["old/private/license.jpg", "old/private/selfie.jpg"]),
+    (None, None, "old/private/license.jpg", "old/private/selfie.jpg", []),
+  ],
+)
+def test_resubmit_photo_replacement_combinations(
+  monkeypatch, new_license, new_selfie, expected_license, expected_selfie, expected_deletes
+):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/private/license.jpg",
+    selfie_photo_path="old/private/selfie.jpg",
+  )
+  response = _resubmit(db, license_photo=new_license, selfie=new_selfie)
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == expected_license
+  assert db.driver.selfie_photo_path == expected_selfie
+  assert calls["deletes"] == expected_deletes
+
+
+def test_second_upload_failure_attempts_cleanup_for_both_and_logs_each_failure(monkeypatch, caplog):
+  calls = {"deletes": [], "uploads": []}
+  monkeypatch.setattr(license_photo_storage, "new_license_photo_path", lambda: "new/license.jpg")
+  monkeypatch.setattr(license_photo_storage, "new_selfie_photo_path", lambda: "new/selfie.jpg")
+  monkeypatch.setattr(license_photo_storage, "upload_license_photo", lambda path, content: calls["uploads"].append(path))
+
+  def fail_selfie(path, content):
+    calls["uploads"].append(path)
+    raise RuntimeError("private upload error")
+
+  monkeypatch.setattr(license_photo_storage, "upload_selfie_photo", fail_selfie)
+
+  def fail_license_delete(path):
+    calls["deletes"].append(path)
+    raise RuntimeError("private delete error")
+
+  monkeypatch.setattr(license_photo_storage, "delete_license_photo", fail_license_delete)
+  monkeypatch.setattr(license_photo_storage, "delete_selfie_photo", lambda path: calls["deletes"].append(path))
+  db = FakeSession(license_photo_path="old/license.jpg", selfie_photo_path="old/selfie.jpg")
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, license_photo=b"new-license", selfie=b"new-selfie")
+  assert caught.value.status_code == 503
+  assert calls["uploads"] == ["new/license.jpg", "new/selfie.jpg"]
+  assert calls["deletes"] == ["new/license.jpg", "new/selfie.jpg"]
+  assert caplog.text.count("RuntimeError") >= 2
+  assert "private" not in caplog.text
+
+
+def test_old_object_delete_failure_does_not_skip_other_after_success(monkeypatch, caplog):
+  calls = []
+  monkeypatch.setattr(license_photo_storage, "new_license_photo_path", lambda: "new/license.jpg")
+  monkeypatch.setattr(license_photo_storage, "new_selfie_photo_path", lambda: "new/selfie.jpg")
+  monkeypatch.setattr(license_photo_storage, "upload_license_photo", lambda *_args: None)
+  monkeypatch.setattr(license_photo_storage, "upload_selfie_photo", lambda *_args: None)
+
+  def fail_license_delete(path):
+    calls.append(("license", path))
+    raise RuntimeError("private cleanup details")
+
+  monkeypatch.setattr(license_photo_storage, "delete_license_photo", fail_license_delete)
+  monkeypatch.setattr(license_photo_storage, "delete_selfie_photo", lambda path: calls.append(("selfie", path)))
+  db = FakeSession(license_photo_path="old/license.jpg", selfie_photo_path="old/selfie.jpg")
+  response = _resubmit(db, license_photo=b"new-license", selfie=b"new-selfie")
+  _assert_pending_response(response)
+  assert calls == [("license", "old/license.jpg"), ("selfie", "old/selfie.jpg")]
+  assert "RuntimeError" in caplog.text
+  assert "private cleanup details" not in caplog.text
 
 
 def test_photo_upload_failure_still_attempts_delete_and_returns_503(monkeypatch):
@@ -664,7 +764,97 @@ def test_commit_error_with_saved_row_keeps_new_photo_and_returns_success(monkeyp
   assert calls["deletes"] == ["old/private/photo.jpg"]
 
 
-def test_commit_error_with_failed_fresh_read_keeps_new_photo_and_logs_only_class(monkeypatch, caplog):
+def test_commit_error_with_saved_both_photo_paths_keeps_both_new_objects(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/license.jpg",
+    selfie_photo_path="old/selfie.jpg",
+    saved_commit_then_error=True,
+  )
+
+  class FreshSession:
+    def __enter__(self):
+      return db
+
+    def __exit__(self, *_args):
+      return False
+
+  monkeypatch.setattr(resubmit_service, "SessionLocal", FreshSession)
+  response = _resubmit(db, license_photo=b"new-license", selfie=b"new-selfie")
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "new/private/photo.jpg"
+  assert db.driver.selfie_photo_path == "new/private/selfie.jpg"
+  assert calls["deletes"] == ["old/license.jpg", "old/selfie.jpg"]
+
+
+def test_commit_error_with_no_saved_photo_paths_deletes_both_new_and_keeps_old(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/license.jpg",
+    selfie_photo_path="old/selfie.jpg",
+    fail_commit=True,
+  )
+
+  fresh_user = SimpleNamespace(
+    license_photo_path="old/license.jpg",
+    selfie_photo_path="old/selfie.jpg",
+  )
+
+  class FreshQuery:
+    def filter(self, *_conditions):
+      return self
+
+    def first(self):
+      return fresh_user
+
+  class FreshSession:
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *_args):
+      return False
+
+    def query(self, _model):
+      return FreshQuery()
+
+  monkeypatch.setattr(resubmit_service, "SessionLocal", FreshSession)
+
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, license_photo=b"new-license", selfie=b"new-selfie")
+
+  assert caught.value.status_code == 409
+  assert db.driver.application_status == "rejected"
+  assert db.driver.license_photo_path == "old/license.jpg"
+  assert db.driver.selfie_photo_path == "old/selfie.jpg"
+  assert calls["deletes"] == ["new/private/photo.jpg", "new/private/selfie.jpg"]
+
+
+def test_commit_error_with_saved_only_new_selfie_keeps_selfie_and_existing_license(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/license.jpg",
+    selfie_photo_path="old/selfie.jpg",
+    saved_commit_then_error=True,
+  )
+
+  class FreshSession:
+    def __enter__(self):
+      return db
+
+    def __exit__(self, *_args):
+      return False
+
+  monkeypatch.setattr(resubmit_service, "SessionLocal", FreshSession)
+  response = _resubmit(db, selfie=b"new-selfie")
+
+  _assert_pending_response(response)
+  assert db.driver.license_photo_path == "old/license.jpg"
+  assert db.driver.selfie_photo_path == "new/private/selfie.jpg"
+  assert calls["deletes"] == ["old/selfie.jpg"]
+
+
+def test_commit_error_with_failed_fresh_read_keeps_both_new_photos_and_logs_only_class(monkeypatch, caplog):
   calls = _fake_photo_storage(monkeypatch)
   db = FakeSession(
     license_photo_path="old/private/photo.jpg",
@@ -676,9 +866,10 @@ def test_commit_error_with_failed_fresh_read_keeps_new_photo_and_logs_only_class
 
   monkeypatch.setattr(resubmit_service, "SessionLocal", fail_session)
   with pytest.raises(RuntimeError, match="uncertain commit"):
-    _resubmit(db, license_photo=b"new-jpeg")
+    _resubmit(db, license_photo=b"new-jpeg", selfie=b"new-selfie")
 
   assert db.driver.license_photo_path == "new/private/photo.jpg"
+  assert db.driver.selfie_photo_path == "new/private/selfie.jpg"
   assert calls["deletes"] == []
   assert "OSError" in caplog.text
   assert "must not appear" not in caplog.text
@@ -699,6 +890,39 @@ def test_stale_photo_path_claim_conflict_deletes_new_photo_and_keeps_old(monkeyp
   assert db.driver.application_status == "rejected"
   assert db.driver.license_photo_path == "old/private/photo.jpg"
   assert calls["deletes"] == ["new/private/photo.jpg"]
+
+
+def test_stale_selfie_path_claim_conflict_deletes_new_upload_and_keeps_existing_objects(monkeypatch):
+  calls = _fake_photo_storage(monkeypatch)
+  db = FakeSession(
+    license_photo_path="old/license.jpg",
+    selfie_photo_path="old/selfie.jpg",
+    stale_selfie_path="concurrent/selfie.jpg",
+  )
+  with pytest.raises(HTTPException) as caught:
+    _resubmit(db, selfie=b"new-selfie")
+  assert caught.value.status_code == 409
+  assert db.driver.application_status == "rejected"
+  assert db.driver.license_photo_path == "old/license.jpg"
+  # The fake's rollback restores the previous value after simulating a concurrent claim.
+  assert db.driver.selfie_photo_path == "old/selfie.jpg"
+  assert calls["deletes"] == ["new/private/selfie.jpg"]
+
+
+def test_multipart_resubmit_validation_names_invalid_selfie(monkeypatch):
+  _fake_photo_storage(monkeypatch)
+  db = FakeSession()
+  with pytest.raises(HTTPException) as caught:
+    users_router.resubmit_my_application_with_license_photo(
+      payload=_payload(),
+      license_photo=None,
+      selfie=UploadFile(filename="selfie.png", file=BytesIO(b"not an image")),
+      db=db,
+      current_driver=db.account,
+    )
+  assert caught.value.status_code == 422
+  assert "Selfie" in caught.value.detail
+  assert db.driver.application_status == "rejected"
 
 
 def test_old_photo_delete_failure_after_commit_does_not_fail_resubmit(monkeypatch):
@@ -730,6 +954,7 @@ def test_multipart_resubmit_without_file_keeps_existing_photo(monkeypatch):
   response = users_router.resubmit_my_application_with_license_photo(
     payload=_payload(),
     license_photo=None,
+    selfie=None,
     db=db,
     current_driver=db.account,
   )

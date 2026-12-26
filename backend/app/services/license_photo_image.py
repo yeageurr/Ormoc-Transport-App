@@ -7,7 +7,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 
 MAX_LICENSE_PHOTO_BYTES = 5 * 1024 * 1024
-MAX_LICENSE_PHOTO_PIXELS = 50_000_000
+MAX_LICENSE_PHOTO_PIXELS = 10_000_000
 LICENSE_PHOTO_CONTENT_TYPE = "image/jpeg"
 
 
@@ -19,10 +19,10 @@ class LicensePhotoTooLarge(ValueError):
   """The source or normalized license photo exceeds an allowed limit."""
 
 
-def normalize_license_photo(content: bytes) -> bytes:
+def normalize_license_photo(content: bytes, *, file_label: str = "License photo") -> bytes:
   """Return a clean JPEG, applying EXIF orientation and flattening alpha white."""
   if len(content) > MAX_LICENSE_PHOTO_BYTES:
-    raise LicensePhotoTooLarge("License photo must be 5 MiB or smaller.")
+    raise LicensePhotoTooLarge(f"{file_label} must be 5 MiB or smaller.")
 
   try:
     with warnings.catch_warnings():
@@ -31,11 +31,11 @@ def normalize_license_photo(content: bytes) -> bytes:
         # MPO is Pillow's format for multi-picture JPEGs. seek(0) deliberately
         # chooses the first frame and avoids storing an entire burst sequence.
         if source.format not in {"JPEG", "MPO", "PNG"}:
-          raise LicensePhotoInvalid("License photo must be a JPEG or PNG image.")
+          raise LicensePhotoInvalid(f"{file_label} must be a JPEG or PNG image.")
         source.seek(0)
         width, height = source.size
         if width <= 0 or height <= 0 or width * height > MAX_LICENSE_PHOTO_PIXELS:
-          raise LicensePhotoTooLarge("License photo dimensions are too large.")
+          raise LicensePhotoTooLarge(f"{file_label} dimensions are too large.")
         source.load()
         oriented = ImageOps.exif_transpose(source)
         rgba = oriented.convert("RGBA")
@@ -48,9 +48,9 @@ def normalize_license_photo(content: bytes) -> bytes:
   except LicensePhotoTooLarge:
     raise
   except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-    raise LicensePhotoInvalid("License photo must be a valid JPEG or PNG image.") from None
+    raise LicensePhotoInvalid(f"{file_label} must be a valid JPEG or PNG image.") from None
 
   normalized = output.getvalue()
   if len(normalized) > MAX_LICENSE_PHOTO_BYTES:
-    raise LicensePhotoTooLarge("Processed license photo must be 5 MiB or smaller.")
+    raise LicensePhotoTooLarge(f"Processed {file_label.lower()} must be 5 MiB or smaller.")
   return normalized

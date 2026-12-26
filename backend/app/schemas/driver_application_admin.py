@@ -27,6 +27,7 @@ class DriverApplicationItem(BaseModel):
 
 class DriverApplicationDetail(DriverApplicationItem):
   has_license_photo: bool
+  has_selfie: bool
 
 
 class DriverApplicationLicensePhotoUrlResponse(BaseModel):

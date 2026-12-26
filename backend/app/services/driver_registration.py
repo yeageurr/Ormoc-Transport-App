@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from app.database import SessionLocal
 
 from app.core.security import hash_password
 from app.enums import AccountRole, AccountStatus, AuditAction
@@ -97,20 +98,32 @@ def _duplicate_field(
   return None
 
 
-def _discard_uploaded_license_photo(path: str | None) -> None:
-  if path is None:
-    return
-  try:
-    license_photo_storage.delete_license_photo(path)
-  except license_photo_storage.LicensePhotoStorageError as exc:
-    # Never log the object path, applicant details, or the provider response.
-    logger.error("License photo cleanup failed after registration error (%s)", type(exc).__name__)
+def _discard_uploaded_objects(paths: list[tuple[str, str]]) -> None:
+  for kind, path in paths:
+    try:
+      if kind == "selfie":
+        license_photo_storage.delete_selfie_photo(path)
+      else:
+        license_photo_storage.delete_license_photo(path)
+    except Exception as exc:
+      logger.error("%s cleanup failed after registration error (%s)", kind.capitalize(), type(exc).__name__)
+
+
+def _registration_photo_paths_fresh(user_id: int) -> tuple[str | None, str | None]:
+  with SessionLocal() as fresh_db:
+    user = fresh_db.query(User).filter(User.user_id == user_id).first()
+    return (
+      (user.license_photo_path, user.selfie_photo_path)
+      if user is not None
+      else (None, None)
+    )
 
 
 def register_driver(
   db: Session,
   payload: DriverRegistrationRequest,
   license_photo: bytes | None = None,
+  selfie: bytes | None = None,
 ) -> User:
   if _license_expiry_date_in_ph(payload.license_expiry) < datetime.now(PH_TIMEZONE).date():
     raise HTTPException(
@@ -125,18 +138,28 @@ def register_driver(
   email = str(payload.email).strip().lower() if payload.email is not None else None
   username = payload.username or payload.contact_number
   photo_path = None
-  if license_photo is not None:
-    photo_path = license_photo_storage.new_license_photo_path()
-    try:
+  selfie_path = None
+  uploaded: list[tuple[str, str]] = []
+  current_label = "License photo"
+  try:
+    if license_photo is not None:
+      current_label = "License photo"
+      photo_path = license_photo_storage.new_license_photo_path()
+      uploaded.append(("license photo", photo_path))
       license_photo_storage.upload_license_photo(photo_path, license_photo)
-    except license_photo_storage.LicensePhotoStorageError as exc:
-      db.rollback()
-      # A provider may have stored the object even when its response was lost.
-      _discard_uploaded_license_photo(photo_path)
-      raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="License photo storage is unavailable.",
-      ) from exc
+    if selfie is not None:
+      current_label = "Selfie"
+      selfie_path = license_photo_storage.new_selfie_photo_path()
+      uploaded.append(("selfie", selfie_path))
+      license_photo_storage.upload_selfie_photo(selfie_path, selfie)
+  except Exception as exc:
+    db.rollback()
+    _discard_uploaded_objects(uploaded)
+    logger.error("%s upload failed (%s)", current_label, type(exc).__name__)
+    raise HTTPException(
+      status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+      detail="Driver photo storage is unavailable.",
+    ) from exc
 
   try:
     account = Account(
@@ -162,6 +185,7 @@ def register_driver(
       application_status="pending",
       submitted_at=datetime.now(timezone.utc),
       license_photo_path=photo_path,
+      selfie_photo_path=selfie_path,
     )
     db.add(driver)
     db.flush()
@@ -176,11 +200,28 @@ def register_driver(
         context={"account_id": account.account_id, "user_id": driver.user_id},
       )
     )
-    db.commit()
+    try:
+      db.commit()
+    except Exception as commit_exc:
+      db.rollback()
+      if uploaded:
+        try:
+          committed_license, committed_selfie = _registration_photo_paths_fresh(driver.user_id)
+        except Exception as read_exc:
+          logger.error("Registration photo commit outcome could not be checked (%s)", type(read_exc).__name__)
+          uploaded.clear()
+          raise commit_exc
+        kept_paths = {committed_license, committed_selfie}
+        _discard_uploaded_objects([(kind, path) for kind, path in uploaded if path not in kept_paths])
+        uploaded.clear()
+        if photo_path in kept_paths or selfie_path in kept_paths:
+          return driver
+      raise
     return driver
   except IntegrityError as exc:
     db.rollback()
-    _discard_uploaded_license_photo(photo_path)
+    if uploaded:
+      _discard_uploaded_objects(uploaded)
     duplicate_field = _duplicate_field(db, payload)
     if duplicate_field:
       _raise_duplicate(duplicate_field)
@@ -190,5 +231,8 @@ def register_driver(
     ) from exc
   except Exception:
     db.rollback()
-    _discard_uploaded_license_photo(photo_path)
+    # A commit exception was already reconciled above; these objects are only
+    # cleaned here when the transaction failed before a successful commit.
+    if uploaded:
+      _discard_uploaded_objects(uploaded)
     raise

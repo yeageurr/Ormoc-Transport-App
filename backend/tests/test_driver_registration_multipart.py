@@ -59,7 +59,7 @@ def _upload(content: bytes, filename="license.png", content_type="image/png"):
   )
 
 
-def _call_multipart_route(photo=None):
+def _call_multipart_route(photo=None, selfie=None):
   payload = _payload()
   return auth.register_driver_account_with_license_photo(
     first_name=payload.first_name,
@@ -71,6 +71,7 @@ def _call_multipart_route(photo=None):
     username=payload.username,
     email=str(payload.email) if payload.email is not None else None,
     license_photo=photo,
+    selfie=selfie,
     db=object(),
   )
 
@@ -132,7 +133,7 @@ def test_normalizer_accepts_first_frame_of_mpo(monkeypatch):
     assert image.format == "JPEG"
 
 
-def test_normalizer_enforces_output_size_and_50_megapixel_limit(monkeypatch):
+def test_normalizer_enforces_output_size_and_10_megapixel_limit(monkeypatch):
   original_bytes_io = license_photo_image.BytesIO
   calls = {"count": 0}
 
@@ -167,6 +168,39 @@ def test_normalizer_enforces_output_size_and_50_megapixel_limit(monkeypatch):
     license_photo_image.normalize_license_photo(b"valid enough header")
 
 
+@pytest.mark.parametrize(
+  "dimensions,should_reject",
+  [((3162, 3162), False), ((3163, 3163), True)],
+)
+def test_normalizer_pixel_limit_just_below_and_above(dimensions, should_reject, monkeypatch):
+  class PixelImage:
+    format = "JPEG"
+    size = dimensions
+
+    def __enter__(self):
+      return self
+
+    def __exit__(self, *_args):
+      return False
+
+    def seek(self, _index):
+      return None
+
+    def load(self):
+      return None
+
+    def convert(self, mode):
+      return Image.new(mode, (1, 1), "white")
+
+  monkeypatch.setattr(license_photo_image.Image, "open", lambda *_args, **_kwargs: PixelImage())
+  monkeypatch.setattr(license_photo_image.ImageOps, "exif_transpose", lambda image: image)
+  if should_reject:
+    with pytest.raises(license_photo_image.LicensePhotoTooLarge, match="dimensions"):
+      license_photo_image.normalize_license_photo(b"tiny")
+  else:
+    assert license_photo_image.normalize_license_photo(b"tiny").startswith(b"\xff\xd8")
+
+
 def test_storage_targets_private_license_bucket_with_fake_http(monkeypatch):
   calls = []
   monkeypatch.setenv("SUPABASE_URL", "https://storage.example.invalid")
@@ -194,8 +228,8 @@ def test_storage_targets_private_license_bucket_with_fake_http(monkeypatch):
 def test_multipart_route_is_public_optional_photo_and_preserves_response_shape(monkeypatch):
   calls = []
 
-  def register_call(db, payload, license_photo=None):
-    calls.append((db, payload, license_photo))
+  def register_call(db, payload, license_photo=None, selfie=None):
+    calls.append((db, payload, license_photo, selfie))
     return SimpleNamespace(driver_id="D00001", application_status="pending")
 
   monkeypatch.setattr(auth, "register_driver", register_call)
@@ -209,7 +243,7 @@ def test_multipart_route_is_public_optional_photo_and_preserves_response_shape(m
   body_fields = app.openapi()["components"]["schemas"][ref]
   assert set(body_fields["properties"]) == {
     "first_name", "last_name", "contact_number", "license_num", "license_expiry",
-    "password", "username", "email", "license_photo",
+    "password", "username", "email", "license_photo", "selfie",
   }
   assert "license_photo" not in body_fields["required"]
   assert _call_multipart_route(_upload(_transparent_png())).model_dump() == {
@@ -218,11 +252,18 @@ def test_multipart_route_is_public_optional_photo_and_preserves_response_shape(m
   assert calls[0][1].first_name == "Sample"
   assert calls[0][2].startswith(b"\xff\xd8")
   assert len(calls[0][2]) <= license_photo_image.MAX_LICENSE_PHOTO_BYTES
+  assert calls[0][3] is None
+
+  calls.clear()
+  _call_multipart_route(None, _upload(_transparent_png(), "selfie.png"))
+  assert calls[0][2] is None
+  assert calls[0][3].startswith(b"\xff\xd8")
 
   calls.clear()
   _call_multipart_route(None)
   assert len(calls) == 1
   assert calls[0][2] is None
+  assert calls[0][3] is None
 
 
 def test_invalid_and_oversized_photos_never_call_registration(monkeypatch):
@@ -242,12 +283,32 @@ def test_invalid_and_oversized_photos_never_call_registration(monkeypatch):
   assert calls == []
 
 
+def test_upload_validation_names_the_file_that_failed(monkeypatch):
+  monkeypatch.setattr(auth, "register_driver", lambda *args, **kwargs: None)
+  with pytest.raises(HTTPException) as license_error:
+    _call_multipart_route(_upload(b"bad license"), _upload(_transparent_png(), "selfie.png"))
+  assert license_error.value.status_code == 422
+  assert "License photo" in license_error.value.detail
+  with pytest.raises(HTTPException) as selfie_error:
+    _call_multipart_route(_upload(_transparent_png()), _upload(b"bad selfie", "selfie.png"))
+  assert selfie_error.value.status_code == 422
+  assert "Selfie" in selfie_error.value.detail
+
+
+def test_selfie_over_5_mib_returns_413_with_file_name(monkeypatch):
+  monkeypatch.setattr(auth, "register_driver", lambda *args, **kwargs: None)
+  with pytest.raises(HTTPException) as caught:
+    _call_multipart_route(None, _upload(b"x" * (license_photo_image.MAX_LICENSE_PHOTO_BYTES + 1), "selfie.jpg"))
+  assert caught.value.status_code == 413
+  assert "Selfie" in caught.value.detail
+
+
 @pytest.mark.parametrize(
   "path",
   [MULTIPART_DRIVER_REGISTRATION_PATH, MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH],
 )
 def test_request_cap_rejects_stream_without_content_length_before_body_finishes(path):
-  total_chunks = 10
+  total_chunks = 16
   state = {"received": 0, "completed": False}
   sent = []
 
@@ -279,8 +340,8 @@ def test_request_cap_rejects_stream_without_content_length_before_body_finishes(
     sent.append(message)
 
   asyncio.run(middleware(scope, receive, send))
-  assert MAX_REGISTRATION_REQUEST_BYTES == 6 * 1024 * 1024
-  assert state["received"] == 7
+  assert MAX_REGISTRATION_REQUEST_BYTES == 12 * 1024 * 1024
+  assert state["received"] == 13
   assert not state["completed"]
   assert sent[0]["status"] == 413
   assert b"Registration request is too large." in sent[1]["body"]

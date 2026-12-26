@@ -15,6 +15,7 @@ def test_user_application_status_columns_and_constraints():
     "rejection_reason",
     "profile_photo_path",
     "license_photo_path",
+    "selfie_photo_path",
   }.issubset(table.columns.keys())
 
   assert isinstance(table.c.application_status.type, String)
@@ -33,7 +34,7 @@ def test_user_application_status_columns_and_constraints():
   assert table.c.reviewed_at.type.timezone is True
   assert table.c.reviewed_at.nullable is True
 
-  for column_name in ("profile_photo_path", "license_photo_path"):
+  for column_name in ("profile_photo_path", "license_photo_path", "selfie_photo_path"):
     column = table.c[column_name]
     assert isinstance(column.type, String)
     assert column.type.length == 255

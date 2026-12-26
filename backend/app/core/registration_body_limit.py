@@ -3,7 +3,7 @@
 import json
 
 
-MAX_REGISTRATION_REQUEST_BYTES = 6 * 1024 * 1024
+MAX_REGISTRATION_REQUEST_BYTES = 12 * 1024 * 1024
 MULTIPART_DRIVER_REGISTRATION_PATH = "/auth/register-driver-with-license-photo"
 MULTIPART_DRIVER_APPLICATION_RESUBMIT_PATH = "/users/me/application/resubmit-with-license-photo"
 
