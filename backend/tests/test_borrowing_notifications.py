@@ -1,10 +1,15 @@
 import asyncio
 from datetime import datetime, timezone
-from fastapi import BackgroundTasks
+from fastapi import BackgroundTasks, FastAPI
+import httpx
 import pytest
 
+from app.core.permissions import require_approved_account
+from app.database import get_db
+from app.enums import AccountRole, NotificationType
 from app.models.notification import Notification
 from app.models.user import User
+from app.routers.notifications import router as notifications_router
 from app.services import borrowing_notifications
 from app.websocket.connection_manager import manager
 
@@ -335,6 +340,106 @@ class FailureSession:
 class FailingWebSocket:
   async def send_json(self, _message):
     raise RuntimeError("websocket failure")
+
+
+class NotificationListQuery:
+  def __init__(self, rows):
+    self.rows = rows
+
+  def filter(self, *_conditions):
+    return self
+
+  def order_by(self, *_expressions):
+    return self
+
+  def all(self):
+    return self.rows
+
+
+class NotificationListSession:
+  def __init__(self, rows):
+    self.rows = rows
+
+  def query(self, model):
+    assert model is Notification
+    return NotificationListQuery(self.rows)
+
+
+def test_notifications_mine_exposes_borrow_references_and_null_legacy_values():
+  rows = [
+    Notification(
+      notification_id=51,
+      recipient_id=801,
+      notification_type=NotificationType.UPDATED,
+      message="Your vehicle borrow request was approved.",
+      is_read=False,
+      created_at=datetime(2030, 1, 1, tzinfo=timezone.utc),
+      reference_type="borrow_request",
+      reference_id=501,
+    ),
+    Notification(
+      notification_id=52,
+      recipient_id=801,
+      notification_type=NotificationType.UPDATED,
+      message="An older notification",
+      is_read=True,
+      created_at=datetime(2029, 1, 1, tzinfo=timezone.utc),
+    ),
+  ]
+  app = FastAPI()
+  app.include_router(notifications_router, prefix="/notifications")
+  app.dependency_overrides[get_db] = lambda: NotificationListSession(rows)
+  app.dependency_overrides[require_approved_account] = lambda: type(
+    "Account", (), {"account_id": 801, "role": AccountRole.DRIVER}
+  )()
+
+  async def request():
+    async with httpx.AsyncClient(
+      transport=httpx.ASGITransport(app=app), base_url="http://test.local"
+    ) as client:
+      return await client.get("/notifications/mine")
+
+  import fastapi.dependencies.utils
+  import fastapi.routing
+  import starlette.concurrency
+
+  modules = (fastapi.dependencies.utils, fastapi.routing, starlette.concurrency)
+  originals = [(module, module.run_in_threadpool) for module in modules]
+
+  async def inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
+
+  try:
+    for module in modules:
+      module.run_in_threadpool = inline
+    response = asyncio.run(request())
+  finally:
+    for module, original in originals:
+      module.run_in_threadpool = original
+
+  assert response.status_code == 200
+  assert response.json() == [
+    {
+      "notification_id": 51,
+      "recipient_id": 801,
+      "notification_type": "updated",
+      "message": "Your vehicle borrow request was approved.",
+      "is_read": False,
+      "created_at": "2030-01-01T00:00:00Z",
+      "reference_type": "borrow_request",
+      "reference_id": 501,
+    },
+    {
+      "notification_id": 52,
+      "recipient_id": 801,
+      "notification_type": "updated",
+      "message": "An older notification",
+      "is_read": True,
+      "created_at": "2029-01-01T00:00:00Z",
+      "reference_type": None,
+      "reference_id": None,
+    },
+  ]
 
 
 @pytest.mark.parametrize("failure", ["insert", "websocket"])

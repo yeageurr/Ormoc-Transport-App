@@ -13,3 +13,5 @@ class NotificationResponse(BaseModel):
   message: str | None = None
   is_read: bool
   created_at: datetime
+  reference_type: str | None = None
+  reference_id: int | None = None
