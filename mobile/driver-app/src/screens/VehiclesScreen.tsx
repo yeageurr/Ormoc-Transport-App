@@ -800,17 +800,19 @@ export default function VehiclesScreen() {
                   </Pressable>
                 </View>
               ) : null}
-              <MyVehicleSection
-                requests={requests}
-                loadedSuccessfully={requestsLoadedSuccessfully}
-                loading={ownedVehicleLoading || requestsLoading}
-                error={requestsError}
-                returningRequestId={returningRequestId}
-                onRetry={() => void loadRequests()}
-                onRefresh={() => void refreshMyVehicle()}
-                onReturn={confirmReturnRequest}
-                onOpenPool={() => setSection('pool')}
-              />
+              <View style={{ flex: 1, display: registrationFormOpen ? 'none' : 'flex' }}>
+                <MyVehicleSection
+                  requests={requests}
+                  loadedSuccessfully={requestsLoadedSuccessfully}
+                  loading={ownedVehicleLoading || requestsLoading}
+                  error={requestsError}
+                  returningRequestId={returningRequestId}
+                  onRetry={() => void loadRequests()}
+                  onRefresh={() => void refreshMyVehicle()}
+                  onReturn={confirmReturnRequest}
+                  onOpenPool={() => setSection('pool')}
+                />
+              </View>
             </>
           )}
         </>
