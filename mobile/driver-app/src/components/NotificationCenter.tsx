@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { AppState } from 'react-native';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -23,16 +24,19 @@ const NOTIFICATION_REFRESH_MS = 15_000;
 interface NotificationCenterValue {
   openNotifications: () => void;
   unreadCount: number;
+  markBorrowNotificationRead: (notificationId: number) => Promise<void>;
 }
 
 const NotificationCenterContext = createContext<NotificationCenterValue | undefined>(undefined);
 
 export function NotificationCenterProvider({ children }: { children: ReactNode }) {
+  const router = useRouter();
   const { isAuthenticated, canAccessDriverApp } = useAuth();
   const canPollNotifications = isAuthenticated && canAccessDriverApp;
   const [isOpen, setIsOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [notifications, setNotifications] = useState<DriverNotification[]>([]);
+  const notificationTapSequence = useRef(0);
 
   const loadNotifications = useCallback(async () => {
     if (!canPollNotifications) return;
@@ -93,20 +97,41 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
     }
   }, [notifications]);
 
+  const handleNotificationPress = useCallback((notification: DriverNotification) => {
+    if (!isBorrowRequestNotification(notification)) {
+      void markRead(notification.notification_id);
+      return;
+    }
+
+    setIsOpen(false);
+    notificationTapSequence.current += 1;
+    router.navigate({
+      pathname: '/tabs/vehicles',
+      params: {
+        borrowNotificationId: String(notification.notification_id),
+        borrowNotificationTap: String(notificationTapSequence.current),
+      },
+    });
+  }, [markRead, router]);
+
   const unreadCount = useMemo(
     () => notifications.filter((notification) => !notification.is_read).length,
     [notifications],
   );
 
   return (
-    <NotificationCenterContext.Provider value={{ openNotifications, unreadCount }}>
+    <NotificationCenterContext.Provider value={{
+      openNotifications,
+      unreadCount,
+      markBorrowNotificationRead: markRead,
+    }}>
       {children}
       <NotificationPanel
         visible={isOpen}
         loading={isLoading}
         notifications={notifications}
         onClose={() => setIsOpen(false)}
-        onNotificationPress={markRead}
+        onNotificationPress={handleNotificationPress}
       />
     </NotificationCenterContext.Provider>
   );
@@ -129,7 +154,7 @@ export function NotificationBell() {
   );
 }
 
-function useNotificationCenter(): NotificationCenterValue {
+export function useNotificationCenter(): NotificationCenterValue {
   const context = useContext(NotificationCenterContext);
   if (!context) {
     throw new Error('NotificationBell must be used within NotificationCenterProvider');
@@ -137,12 +162,19 @@ function useNotificationCenter(): NotificationCenterValue {
   return context;
 }
 
+function isBorrowRequestNotification(notification: DriverNotification): boolean {
+  return notification.notification_type === 'updated'
+    && notification.reference_type === 'borrow_request'
+    && Number.isInteger(notification.reference_id)
+    && (notification.reference_id ?? 0) > 0;
+}
+
 interface NotificationPanelProps {
   visible: boolean;
   loading: boolean;
   notifications: DriverNotification[];
   onClose: () => void;
-  onNotificationPress: (notificationId: number) => void;
+  onNotificationPress: (notification: DriverNotification) => void;
 }
 
 function NotificationPanel({
@@ -181,7 +213,9 @@ function NotificationPanel({
               {notifications.map((notification) => (
                 <Pressable
                   key={notification.notification_id}
-                  onPress={() => void onNotificationPress(notification.notification_id)}
+                  accessibilityRole="button"
+                  accessibilityHint={isBorrowRequestNotification(notification) ? 'Opens your current vehicle and borrow request status.' : undefined}
+                  onPress={() => onNotificationPress(notification)}
                   style={[styles.notification, !notification.is_read && styles.unreadNotification]}
                 >
                   <View style={styles.notificationIcon}>
@@ -196,6 +230,7 @@ function NotificationPanel({
                     </Text>
                   </View>
                   {!notification.is_read && <View style={styles.unreadDot} />}
+                  {isBorrowRequestNotification(notification) ? <Ionicons name="chevron-forward" size={16} color="#2DD4BF" /> : null}
                 </Pressable>
               ))}
             </ScrollView>

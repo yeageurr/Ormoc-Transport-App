@@ -6,6 +6,8 @@ export interface DriverNotification {
   message: string | null;
   is_read: boolean;
   created_at: string;
+  reference_type: string | null;
+  reference_id: number | null;
 }
 
 export async function getMyNotifications(): Promise<DriverNotification[]> {

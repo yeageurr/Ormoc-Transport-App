@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { isAxiosError } from 'axios';
-import { useFocusEffect } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +46,7 @@ import VehicleRegistrationForm, {
   type RegistrationPhoto,
   type RegistrationValues,
 } from '@/components/VehicleRegistrationForm';
+import { useNotificationCenter } from '@/components/NotificationCenter';
 
 const POOL_PAGE_SIZE = 20;
 const REQUESTS_PAGE_SIZE = 200;
@@ -63,7 +64,15 @@ const EMPTY_REGISTRATION_VALUES: RegistrationValues = {
 };
 
 export default function VehiclesScreen() {
-  const [section, setSection] = useState<VehicleSection>('pool');
+  const router = useRouter();
+  const { borrowNotificationId, borrowNotificationTap } = useLocalSearchParams<{
+    borrowNotificationId?: string;
+    borrowNotificationTap?: string;
+  }>();
+  const { markBorrowNotificationRead } = useNotificationCenter();
+  const [section, setSection] = useState<VehicleSection>(
+    () => borrowNotificationId ? 'mine' : 'pool',
+  );
   const [poolItems, setPoolItems] = useState<VehiclePoolItem[]>([]);
   const [poolTotal, setPoolTotal] = useState(0);
   const [poolPage, setPoolPage] = useState(1);
@@ -110,6 +119,8 @@ export default function VehiclesScreen() {
   const registrationFormModeRef = useRef<RegistrationMode>(null);
   const incomingSequence = useRef(0);
   const incomingEpoch = useRef(0);
+  const handledBorrowNotificationTap = useRef<string | null>(null);
+  const initialBorrowNotificationTap = useRef(borrowNotificationTap);
   const pickupDraftVehicleId = useRef<number | null>(null);
   const refreshSequence = useRef(0);
   const requestInFlight = useRef(false);
@@ -296,6 +307,60 @@ export default function VehiclesScreen() {
   const refreshMyVehicle = useCallback(async () => {
     await Promise.all([loadOwnedVehicle(), loadRequests(), loadIncomingRequests(1, false)]);
   }, [loadIncomingRequests, loadOwnedVehicle, loadRequests]);
+
+  useEffect(() => {
+    const notificationId = Number(borrowNotificationId);
+    if (!Number.isInteger(notificationId) || notificationId < 1 || !borrowNotificationTap) return;
+    const tapKey = `${borrowNotificationId}:${borrowNotificationTap}`;
+    if (handledBorrowNotificationTap.current === tapKey) return;
+    handledBorrowNotificationTap.current = tapKey;
+
+    const clearNotificationTarget = () => {
+      router.setParams({ borrowNotificationId: undefined, borrowNotificationTap: undefined });
+    };
+    const openBorrowingSection = (shouldRefresh: boolean) => {
+      setSection('mine');
+      if (shouldRefresh) void refreshMyVehicle();
+      void markBorrowNotificationRead(notificationId);
+      clearNotificationTarget();
+    };
+
+    if (registrationFormOpen) {
+      Alert.alert(
+        'Leave vehicle registration?',
+        'Leaving now will discard the details and photo in this form.',
+        [
+          {
+            text: 'Keep editing',
+            style: 'cancel',
+            onPress: clearNotificationTarget,
+          },
+          {
+            text: 'Leave form',
+            style: 'destructive',
+            onPress: () => {
+              closeVehicleRegistrationForm();
+              openBorrowingSection(true);
+            },
+          },
+        ],
+        { cancelable: false },
+      );
+      return;
+    }
+
+    const isInitialNotificationNavigation = initialBorrowNotificationTap.current === borrowNotificationTap;
+    openBorrowingSection(section === 'mine' && !isInitialNotificationNavigation);
+  }, [
+    borrowNotificationId,
+    borrowNotificationTap,
+    closeVehicleRegistrationForm,
+    markBorrowNotificationRead,
+    refreshMyVehicle,
+    registrationFormOpen,
+    router,
+    section,
+  ]);
 
   const refreshOwnerData = useCallback(async () => {
     await Promise.all([loadOwnedVehicle(), loadRequests(), loadIncomingRequests(1, false)]);
