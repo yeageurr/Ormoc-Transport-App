@@ -1,5 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useCallback, useEffect, useState } from 'react';
+import { isAxiosError } from 'axios';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -12,11 +14,13 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
 
 import { NotificationBell } from '@/components/NotificationCenter';
 import { getMyProfile, type DriverProfile } from '@/api/profileAPI';
+import { getMyDriverVehicleAvailability, type DriverVehicleAvailabilityStatus } from '@/api/routesAPI';
 import { useAuth } from '@/hooks/useAuth';
+
+type VehicleAvailabilityView = DriverVehicleAvailabilityStatus | 'checking' | 'error' | 'unsupported';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -26,6 +30,8 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
+  const [vehicleAvailability, setVehicleAvailability] = useState<VehicleAvailabilityView>('checking');
+  const vehicleAvailabilityRequestRef = useRef(0);
 
   const loadProfile = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
@@ -42,6 +48,41 @@ export default function ProfileScreen() {
     await loadProfile(false);
     setRefreshing(false);
   }, [loadProfile]);
+
+  const loadVehicleAvailability = useCallback(async () => {
+    const requestId = ++vehicleAvailabilityRequestRef.current;
+    try {
+      const result = await getMyDriverVehicleAvailability();
+      if (requestId === vehicleAvailabilityRequestRef.current) setVehicleAvailability(result);
+    } catch (error) {
+      if (requestId !== vehicleAvailabilityRequestRef.current) return;
+      setVehicleAvailability(isAxiosError(error) && error.response?.status === 404 ? 'unsupported' : 'error');
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    void loadVehicleAvailability();
+    return () => {
+      vehicleAvailabilityRequestRef.current += 1;
+    };
+  }, [loadVehicleAvailability]));
+
+  const retryVehicleAvailability = useCallback(() => {
+    setVehicleAvailability('checking');
+    void loadVehicleAvailability();
+  }, [loadVehicleAvailability]);
+
+  const vehicleValue = vehicleAvailability === 'lent_out'
+    ? 'Your vehicle is currently lent to another driver.'
+    : vehicleAvailability === 'no_vehicle'
+      ? 'You have no vehicle assigned.'
+      : vehicleAvailability === 'pending_verification'
+        ? 'Your vehicle registration is pending verification.'
+        : vehicleAvailability === 'rejected_verification'
+          ? 'Your vehicle registration was rejected.'
+          : vehicleAvailability === 'checking'
+            ? 'Checking vehicle status…'
+            : profile?.vehicle_plate_number?.toUpperCase() || 'Currently not assigned';
 
   const fullName = profile
     ? `${profile.first_name} ${profile.last_name}`
@@ -98,7 +139,17 @@ export default function ProfileScreen() {
                   <View style={styles.infoDivider}></View>
                   <ProfileInfoRow icon="mail-outline" value={profile?.email ?? '--'} label="Email" />
                   <View style={styles.infoDivider}></View>
-                  <ProfileInfoRow icon="car-sport-outline" value={profile?.vehicle_plate_number?.toUpperCase() ?? 'Currently not assigned'} label="Vehicle" />
+                  <View style={styles.vehicleInfoRow}>
+                    <ProfileInfoRow icon="car-sport-outline" value={vehicleValue} label="Vehicle" />
+                    {vehicleAvailability === 'error' ? (
+                      <View style={styles.vehicleStatusError}>
+                        <Text style={styles.vehicleStatusErrorText}>Could not load vehicle status.</Text>
+                        <Pressable onPress={retryVehicleAvailability} style={styles.vehicleStatusRetry}>
+                          <Text style={styles.vehicleStatusRetryText}>Retry</Text>
+                        </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
                   <View style={styles.infoDivider}></View>
                   <ProfileInfoRow icon="card-outline" value={profile?.license_num ?? '--'} label="License number" last />
                 </View>
@@ -215,6 +266,11 @@ const styles = StyleSheet.create({
   value: { color: '#101010', fontSize: 14, fontFamily: 'Poppins_500Regular' },
   label: { color: '#7A898F', fontSize: 10, fontFamily: 'Roboto_500Regular' },
   infoDivider: {width: '100%', height: 1, backgroundColor: '#8E8E8E', opacity: .5},
+  vehicleInfoRow: { width: '100%' },
+  vehicleStatusError: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 37, paddingRight: 8, paddingBottom: 7 },
+  vehicleStatusErrorText: { color: '#7A898F', fontSize: 10 },
+  vehicleStatusRetry: { paddingHorizontal: 8, paddingVertical: 4 },
+  vehicleStatusRetryText: { color: '#087C73', fontSize: 11, fontWeight: '700' },
 
   accountCard: { width: '100%', backgroundColor: '#FFFFFF', gap: 7 },
   account: { flexDirection: 'row', justifyContent: 'space-between', borderRadius: 5 , backgroundColor: '#004138', padding: 12},

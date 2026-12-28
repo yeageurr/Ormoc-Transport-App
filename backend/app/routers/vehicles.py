@@ -6,7 +6,11 @@ from app.database import get_db
 from app.models.account import Account
 from app.models.user import User
 from app.models.vehicle import Vehicle, VehicleBorrowerAssignment
-from app.schemas.vehicle import VehicleResponse, VehicleAdminResponse
+from app.schemas.vehicle import (
+  DriverVehicleAvailabilityResponse,
+  VehicleResponse,
+  VehicleAdminResponse,
+)
 from app.schemas.user import UserResponse
 from app.core.permissions import (
   require_role,
@@ -28,6 +32,7 @@ from app.services.vehicle_registration import (
   register_vehicle_for_driver,
   resubmit_vehicle_registration,
 )
+from app.services.driver_vehicle_availability import get_driver_vehicle_availability
 
 router = APIRouter()
 
@@ -256,6 +261,15 @@ def get_my_vehicle(
   if vehicle is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No vehicle is assigned to your account")
   return vehicle
+
+
+@router.get("/driver/mine/status", response_model=DriverVehicleAvailabilityResponse)
+def get_my_vehicle_status(
+  db: Session = Depends(get_db),
+  driver_account: Account = Depends(require_approved_driver),
+):
+  """Return a display-only vehicle state; trip access remains independently checked."""
+  return get_driver_vehicle_availability(db, driver_account)
 
 
 @router.get("/{vehicle_id}", response_model=VehicleAdminResponse)

@@ -63,3 +63,15 @@ class VehicleAdminResponse(VehicleResponse):
   rejection_reason: str | None
   reviewed_at: datetime | None
   is_listed_for_borrow: bool
+
+
+class DriverVehicleAvailabilityResponse(BaseModel):
+  """Display-only explanation of the driver's active vehicle state."""
+
+  status: Literal[
+    "available",
+    "lent_out",
+    "no_vehicle",
+    "pending_verification",
+    "rejected_verification",
+  ]

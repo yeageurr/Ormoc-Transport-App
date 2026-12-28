@@ -21,6 +21,13 @@ export interface DriverVehicleStatus {
   activity_status: 'active' | 'loading' | 'on-route' | string;
 }
 
+export type DriverVehicleAvailabilityStatus =
+  | 'available'
+  | 'lent_out'
+  | 'no_vehicle'
+  | 'pending_verification'
+  | 'rejected_verification';
+
 export async function getDriverRoutes(): Promise<DriverRoute[]> {
   const { data } = await authClient.get<DriverRoute[]>('/routes');
   return data;
@@ -34,4 +41,11 @@ export async function getMyDriverVehicle(): Promise<DriverVehicleStatus | null> 
     if (error?.response?.status === 404) return null;
     throw error;
   }
+}
+
+export async function getMyDriverVehicleAvailability(): Promise<DriverVehicleAvailabilityStatus> {
+  const { data } = await authClient.get<{ status: DriverVehicleAvailabilityStatus }>(
+    '/vehicles/driver/mine/status',
+  );
+  return data.status;
 }

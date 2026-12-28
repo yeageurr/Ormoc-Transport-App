@@ -1,11 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { isAxiosError } from 'axios';
+import { useFocusEffect, useRouter } from 'expo-router';
 import * as Location from 'expo-location';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, AppState, Modal, PanResponder, Pressable, StatusBar, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { getDriverRoutes, getMyDriverVehicle, type DriverRoute, type DriverVehicleStatus } from '@/api/routesAPI';
+import {
+  getDriverRoutes,
+  getMyDriverVehicle,
+  getMyDriverVehicleAvailability,
+  type DriverRoute,
+  type DriverVehicleAvailabilityStatus,
+  type DriverVehicleStatus,
+} from '@/api/routesAPI';
 import { endTrip, getTripLogs, pauseTrip, resumeTrip, startTrip, type DriverTrip, type Trip } from '@/api/tripsAPI';
 import { getTripEta } from '@/api/etaAPI';
 import { logTripGpsPing } from '@/api/gpsAPI';
@@ -53,6 +61,7 @@ function isPlusCode(value: string) {
 }
 
 type LocationAvailability = 'checking' | 'permission-denied' | 'services-disabled' | 'waiting-fix' | 'unavailable' | 'available';
+type VehicleAvailabilityView = DriverVehicleAvailabilityStatus | 'checking' | 'error' | 'unsupported';
 
 function locationAvailabilityMessage(status: LocationAvailability) {
   switch (status) {
@@ -122,6 +131,7 @@ async function resolveLocationAddress(latitude: number, longitude: number) {
 export default function RecordTripScreen() {
   const [routes, setRoutes] = useState<DriverRoute[]>([]);
   const [vehicle, setVehicle] = useState<DriverVehicleStatus | null>(null);
+  const [vehicleAvailability, setVehicleAvailability] = useState<VehicleAvailabilityView>('checking');
   const [selectedRouteId, setSelectedRouteId] = useState<number | null>(null);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -152,6 +162,7 @@ export default function RecordTripScreen() {
   const insets = useSafeAreaInsets();
   const lastGeocodeRef = useRef<{ latitude: number; longitude: number; at: number } | null>(null);
   const geocodeRequestRef = useRef(0);
+  const vehicleAvailabilityRequestRef = useRef(0);
   const activeTripIdRef = useRef<number | null>(null);
   const sheetTranslateY = useRef(new Animated.Value(0)).current;
   const gestureStartY = useRef(0);
@@ -270,6 +281,29 @@ export default function RecordTripScreen() {
       if (showLoading) setIsLoading(false);
     }
   }, []);
+
+  const loadVehicleAvailability = useCallback(async () => {
+    const requestId = ++vehicleAvailabilityRequestRef.current;
+    try {
+      const result = await getMyDriverVehicleAvailability();
+      if (requestId === vehicleAvailabilityRequestRef.current) setVehicleAvailability(result);
+    } catch (error) {
+      if (requestId !== vehicleAvailabilityRequestRef.current) return;
+      setVehicleAvailability(isAxiosError(error) && error.response?.status === 404 ? 'unsupported' : 'error');
+    }
+  }, []);
+
+  useFocusEffect(useCallback(() => {
+    void loadVehicleAvailability();
+    return () => {
+      vehicleAvailabilityRequestRef.current += 1;
+    };
+  }, [loadVehicleAvailability]));
+
+  const retryVehicleAvailability = useCallback(() => {
+    setVehicleAvailability('checking');
+    void loadVehicleAvailability();
+  }, [loadVehicleAvailability]);
 
   useEffect(() => { void loadTripData(); }, [loadTripData]);
   useEffect(() => {
@@ -613,6 +647,18 @@ export default function RecordTripScreen() {
                 {isLoading || isStarting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={styles.startText}>{selectedRouteId == null ? 'Select a route' : !vehicle ? 'Vehicle unavailable' : selectedDirection === 'outgoing' && !location ? 'Waiting for GPS' : selectedDirection === 'outgoing' && location.geofence?.error ? 'Terminal check failed' : selectedDirection === 'outgoing' && location.geofence?.currently_inside !== true ? 'Waiting for terminal' : 'Start Trip'}</Text>}
               </Pressable>
             </View>
+            {vehicleAvailability === 'lent_out' ? <Text style={styles.vehicleAvailabilityMessage}>Your vehicle is currently lent to another driver.</Text> : null}
+            {vehicleAvailability === 'no_vehicle' ? <Text style={styles.vehicleAvailabilityMessage}>You have no vehicle assigned.</Text> : null}
+            {vehicleAvailability === 'pending_verification' ? <Text style={styles.vehicleAvailabilityMessage}>Your vehicle registration is pending verification.</Text> : null}
+            {vehicleAvailability === 'rejected_verification' ? <Text style={styles.vehicleAvailabilityMessage}>Your vehicle registration was rejected.</Text> : null}
+            {vehicleAvailability === 'error' ? (
+              <View style={styles.vehicleAvailabilityError}>
+                <Text style={styles.vehicleAvailabilityMessage}>Could not load your vehicle status. Check your connection and try again.</Text>
+                <Pressable onPress={retryVehicleAvailability} style={styles.vehicleAvailabilityRetry}>
+                  <Text style={styles.vehicleAvailabilityRetryText}>Retry</Text>
+                </Pressable>
+              </View>
+            ) : null}
           </>
         )}
         {message ? <Text style={styles.message}>{message}</Text> : null}
@@ -836,6 +882,10 @@ const styles = StyleSheet.create({
   endButton: { flex: 1, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 5, backgroundColor: '#00A694' },
   endText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   message: { marginTop: 8, color: '#FFF3CC', fontSize: 10, lineHeight: 14 },
+  vehicleAvailabilityMessage: { marginTop: 2, color: '#FFF3CC', fontSize: 10, lineHeight: 14 },
+  vehicleAvailabilityError: { alignItems: 'flex-start', gap: 2 },
+  vehicleAvailabilityRetry: { paddingHorizontal: 8, paddingVertical: 4 },
+  vehicleAvailabilityRetryText: { color: '#D7F5F0', fontSize: 11, fontWeight: '700' },
   backdrop: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.48)' },
   confirmSheet: { alignItems: 'center', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 22, paddingTop: 14, backgroundColor: '#F2F7F5' },
   modalGrabber: { width: 48, height: 4, borderRadius: 3, marginBottom: 20, backgroundColor: '#A9BEBA' },
