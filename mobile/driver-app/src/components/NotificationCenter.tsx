@@ -98,18 +98,21 @@ export function NotificationCenterProvider({ children }: { children: ReactNode }
   }, [notifications]);
 
   const handleNotificationPress = useCallback((notification: DriverNotification) => {
-    if (!isBorrowRequestNotification(notification)) {
+    if (!isBorrowRequestNotification(notification) && !isVehicleRegistrationNotification(notification)) {
       void markRead(notification.notification_id);
       return;
     }
 
     setIsOpen(false);
     notificationTapSequence.current += 1;
+    const isBorrowRequest = isBorrowRequestNotification(notification);
     router.navigate({
       pathname: '/tabs/vehicles',
       params: {
-        borrowNotificationId: String(notification.notification_id),
-        borrowNotificationTap: String(notificationTapSequence.current),
+        borrowNotificationId: isBorrowRequest ? String(notification.notification_id) : undefined,
+        borrowNotificationTap: isBorrowRequest ? String(notificationTapSequence.current) : undefined,
+        vehicleNotificationId: isBorrowRequest ? undefined : String(notification.notification_id),
+        vehicleNotificationTap: isBorrowRequest ? undefined : String(notificationTapSequence.current),
       },
     });
   }, [markRead, router]);
@@ -169,6 +172,17 @@ function isBorrowRequestNotification(notification: DriverNotification): boolean 
     && (notification.reference_id ?? 0) > 0;
 }
 
+function isVehicleRegistrationNotification(notification: DriverNotification): boolean {
+  return notification.notification_type === 'updated'
+    && notification.reference_type === 'vehicle_registration'
+    && Number.isInteger(notification.reference_id)
+    && (notification.reference_id ?? 0) > 0;
+}
+
+function isVehicleNotification(notification: DriverNotification): boolean {
+  return isBorrowRequestNotification(notification) || isVehicleRegistrationNotification(notification);
+}
+
 interface NotificationPanelProps {
   visible: boolean;
   loading: boolean;
@@ -214,7 +228,7 @@ function NotificationPanel({
                 <Pressable
                   key={notification.notification_id}
                   accessibilityRole="button"
-                  accessibilityHint={isBorrowRequestNotification(notification) ? 'Opens your current vehicle and borrow request status.' : undefined}
+                  accessibilityHint={isVehicleNotification(notification) ? 'Opens My Vehicle.' : undefined}
                   onPress={() => onNotificationPress(notification)}
                   style={[styles.notification, !notification.is_read && styles.unreadNotification]}
                 >
@@ -230,7 +244,7 @@ function NotificationPanel({
                     </Text>
                   </View>
                   {!notification.is_read && <View style={styles.unreadDot} />}
-                  {isBorrowRequestNotification(notification) ? <Ionicons name="chevron-forward" size={16} color="#2DD4BF" /> : null}
+                  {isVehicleNotification(notification) ? <Ionicons name="chevron-forward" size={16} color="#2DD4BF" /> : null}
                 </Pressable>
               ))}
             </ScrollView>

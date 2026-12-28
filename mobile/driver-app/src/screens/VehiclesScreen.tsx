@@ -65,13 +65,20 @@ const EMPTY_REGISTRATION_VALUES: RegistrationValues = {
 
 export default function VehiclesScreen() {
   const router = useRouter();
-  const { borrowNotificationId, borrowNotificationTap } = useLocalSearchParams<{
+  const {
+    borrowNotificationId,
+    borrowNotificationTap,
+    vehicleNotificationId,
+    vehicleNotificationTap,
+  } = useLocalSearchParams<{
     borrowNotificationId?: string;
     borrowNotificationTap?: string;
+    vehicleNotificationId?: string;
+    vehicleNotificationTap?: string;
   }>();
   const { markBorrowNotificationRead } = useNotificationCenter();
   const [section, setSection] = useState<VehicleSection>(
-    () => borrowNotificationId ? 'mine' : 'pool',
+    () => borrowNotificationId || vehicleNotificationId ? 'mine' : 'pool',
   );
   const [poolItems, setPoolItems] = useState<VehiclePoolItem[]>([]);
   const [poolTotal, setPoolTotal] = useState(0);
@@ -120,7 +127,13 @@ export default function VehiclesScreen() {
   const incomingSequence = useRef(0);
   const incomingEpoch = useRef(0);
   const handledBorrowNotificationTap = useRef<string | null>(null);
-  const initialBorrowNotificationTap = useRef(borrowNotificationTap);
+  const initialNotificationTap = useRef(
+    borrowNotificationId && borrowNotificationTap
+      ? `borrow:${borrowNotificationTap}`
+      : vehicleNotificationId && vehicleNotificationTap
+        ? `vehicle:${vehicleNotificationTap}`
+        : null,
+  );
   const pickupDraftVehicleId = useRef<number | null>(null);
   const refreshSequence = useRef(0);
   const requestInFlight = useRef(false);
@@ -309,14 +322,26 @@ export default function VehiclesScreen() {
   }, [loadIncomingRequests, loadOwnedVehicle, loadRequests]);
 
   useEffect(() => {
-    const notificationId = Number(borrowNotificationId);
-    if (!Number.isInteger(notificationId) || notificationId < 1 || !borrowNotificationTap) return;
-    const tapKey = `${borrowNotificationId}:${borrowNotificationTap}`;
+    const target = borrowNotificationId && borrowNotificationTap
+      ? { kind: 'borrow', id: borrowNotificationId, tap: borrowNotificationTap }
+      : vehicleNotificationId && vehicleNotificationTap
+        ? { kind: 'vehicle', id: vehicleNotificationId, tap: vehicleNotificationTap }
+        : null;
+    if (!target) return;
+
+    const notificationId = Number(target.id);
+    if (!Number.isInteger(notificationId) || notificationId < 1) return;
+    const tapKey = `${target.kind}:${target.id}:${target.tap}`;
     if (handledBorrowNotificationTap.current === tapKey) return;
     handledBorrowNotificationTap.current = tapKey;
 
     const clearNotificationTarget = () => {
-      router.setParams({ borrowNotificationId: undefined, borrowNotificationTap: undefined });
+      router.setParams({
+        borrowNotificationId: undefined,
+        borrowNotificationTap: undefined,
+        vehicleNotificationId: undefined,
+        vehicleNotificationTap: undefined,
+      });
     };
     const openBorrowingSection = (shouldRefresh: boolean) => {
       setSection('mine');
@@ -349,7 +374,7 @@ export default function VehiclesScreen() {
       return;
     }
 
-    const isInitialNotificationNavigation = initialBorrowNotificationTap.current === borrowNotificationTap;
+    const isInitialNotificationNavigation = initialNotificationTap.current === `${target.kind}:${target.tap}`;
     openBorrowingSection(section === 'mine' && !isInitialNotificationNavigation);
   }, [
     borrowNotificationId,
@@ -360,6 +385,8 @@ export default function VehiclesScreen() {
     registrationFormOpen,
     router,
     section,
+    vehicleNotificationId,
+    vehicleNotificationTap,
   ]);
 
   const refreshOwnerData = useCallback(async () => {

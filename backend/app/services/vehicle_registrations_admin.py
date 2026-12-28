@@ -16,6 +16,10 @@ from app.schemas.vehicle_registration_admin import (
   VehicleRegistrationReviewResponse,
   VehicleVerificationStatus,
 )
+from app.services.vehicle_registration_notifications import (
+  VehicleRegistrationNotificationEvent,
+  build_vehicle_registration_notification_event,
+)
 
 
 VEHICLE_REGISTRATION_NOT_FOUND = "Vehicle registration not found."
@@ -116,9 +120,12 @@ def _review_vehicle_registration(
   admin_account_id: int,
   decision: Literal["verified", "rejected"],
   reason: str | None,
+  notification_events: list[VehicleRegistrationNotificationEvent] | None = None,
 ) -> VehicleRegistrationReviewResponse:
-  if db.query(Vehicle).filter(Vehicle.vehicle_id == vehicle_id).first() is None:
+  vehicle = db.query(Vehicle).filter(Vehicle.vehicle_id == vehicle_id).first()
+  if vehicle is None:
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=VEHICLE_REGISTRATION_NOT_FOUND)
+  owner_user_id = vehicle.owner_id
   try:
     claimed_vehicle_id = db.execute(
       build_vehicle_review_claim_statement(vehicle_id, admin_account_id, decision, reason)
@@ -157,6 +164,11 @@ def _review_vehicle_registration(
     db.rollback()
     raise
 
+  if notification_events is not None:
+    notification_events.append(
+      build_vehicle_registration_notification_event(owner_user_id, vehicle_id, decision)
+    )
+
   return VehicleRegistrationReviewResponse(vehicle_id=vehicle_id, verification_status=decision)
 
 
@@ -165,6 +177,7 @@ def approve_vehicle_registration(
   *,
   vehicle_id: int,
   admin_account_id: int,
+  notification_events: list[VehicleRegistrationNotificationEvent] | None = None,
 ) -> VehicleRegistrationReviewResponse:
   return _review_vehicle_registration(
     db,
@@ -172,6 +185,7 @@ def approve_vehicle_registration(
     admin_account_id=admin_account_id,
     decision="verified",
     reason=None,
+    notification_events=notification_events,
   )
 
 
@@ -181,6 +195,7 @@ def reject_vehicle_registration(
   vehicle_id: int,
   admin_account_id: int,
   reason: str,
+  notification_events: list[VehicleRegistrationNotificationEvent] | None = None,
 ) -> VehicleRegistrationReviewResponse:
   return _review_vehicle_registration(
     db,
@@ -188,4 +203,5 @@ def reject_vehicle_registration(
     admin_account_id=admin_account_id,
     decision="rejected",
     reason=reason,
+    notification_events=notification_events,
   )

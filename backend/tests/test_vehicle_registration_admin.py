@@ -1,18 +1,22 @@
+import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+import httpx
 from sqlalchemy import Update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import BindParameter
 
-from app.core.permissions import require_role
-from app.enums import AccountRole, AccountStatus, AuditAction, VehicleActivityStatus, VehicleCondition
+from app.core.permissions import get_current_account, require_role
+from app.database import get_db
+from app.enums import AccountRole, AccountStatus, AuditAction, NotificationType, VehicleActivityStatus, VehicleCondition
 from app.models.account import Account
 from app.models.audit_log import AuditLog
 from app.models.vehicle import Vehicle
+from app.routers.vehicle_registrations_admin import router as vehicle_registrations_router
 from app.routers.vehicles import _build_borrowable_vehicles_query
 from app.schemas.vehicle import VehicleAdminResponse
 from app.schemas.vehicle_registration_admin import VehicleRegistrationRejectRequest
@@ -26,6 +30,7 @@ from app.services.vehicle_registrations_admin import (
   list_vehicle_registrations,
   reject_vehicle_registration,
 )
+from app.services import vehicle_registration_notifications
 
 
 NOW = datetime(2026, 12, 20, 4, 0, tzinfo=timezone.utc)
@@ -148,10 +153,11 @@ class FakeQuery:
 
 
 class FakeDB:
-  def __init__(self, vehicles, *, lose_claim=False):
+  def __init__(self, vehicles, *, lose_claim=False, fail_commit=False):
     self.vehicles = list(vehicles)
     self.audit_rows = []
     self.lose_claim = lose_claim
+    self.fail_commit = fail_commit
     self.commit_count = 0
     self.rollback_count = 0
     self.snapshot = None
@@ -187,6 +193,8 @@ class FakeDB:
     self.audit_rows.append(row)
 
   def commit(self):
+    if self.fail_commit:
+      raise RuntimeError("simulated commit failure")
     self.commit_count += 1
     self.snapshot = None
 
@@ -242,11 +250,23 @@ def test_vehicle_review_claim_is_conditioned_on_pending_and_uses_database_clock(
 def test_vehicle_registration_review_is_atomic_and_audited_without_reason(decision):
   vehicle = _vehicle()
   db = FakeDB([vehicle])
+  notification_events = []
   reason = "Do not copy this text to audit" if decision == "rejected" else None
   result = (
-    approve_vehicle_registration(db, vehicle_id=31, admin_account_id=ADMIN_ID)
+    approve_vehicle_registration(
+      db,
+      vehicle_id=31,
+      admin_account_id=ADMIN_ID,
+      notification_events=notification_events,
+    )
     if decision == "verified"
-    else reject_vehicle_registration(db, vehicle_id=31, admin_account_id=ADMIN_ID, reason=reason)
+    else reject_vehicle_registration(
+      db,
+      vehicle_id=31,
+      admin_account_id=ADMIN_ID,
+      reason=reason,
+      notification_events=notification_events,
+    )
   )
   expected_status = "verified" if decision == "verified" else "rejected"
   assert result.model_dump() == {"vehicle_id": 31, "verification_status": expected_status}
@@ -263,29 +283,245 @@ def test_vehicle_registration_review_is_atomic_and_audited_without_reason(decisi
   assert audit.context == {"admin_account_id": ADMIN_ID, "vehicle_id": 31}
   assert all(isinstance(value, int) for value in audit.context.values())
   assert reason is None or reason not in audit.details and reason not in str(audit.context)
+  assert notification_events == [{
+    "owner_user_id": 41,
+    "vehicle_id": 31,
+    "verification_status": expected_status,
+  }]
 
 
 @pytest.mark.parametrize("state", ["verified", "rejected"])
 @pytest.mark.parametrize("decision", ["approve", "reject"])
 def test_non_pending_vehicle_review_returns_409_without_audit(state, decision):
   db = FakeDB([_vehicle(status_value=state)])
+  notification_events = []
   with pytest.raises(HTTPException) as error:
     if decision == "approve":
-      approve_vehicle_registration(db, vehicle_id=31, admin_account_id=ADMIN_ID)
+      approve_vehicle_registration(
+        db, vehicle_id=31, admin_account_id=ADMIN_ID, notification_events=notification_events
+      )
     else:
-      reject_vehicle_registration(db, vehicle_id=31, admin_account_id=ADMIN_ID, reason="Reason")
+      reject_vehicle_registration(
+        db,
+        vehicle_id=31,
+        admin_account_id=ADMIN_ID,
+        reason="Reason",
+        notification_events=notification_events,
+      )
   assert error.value.status_code == 409
   assert error.value.detail == VEHICLE_REGISTRATION_NOT_PENDING
   assert db.commit_count == 0 and not db.audit_rows
+  assert notification_events == []
 
 
 def test_lost_vehicle_review_claim_returns_409_without_audit():
   db = FakeDB([_vehicle()], lose_claim=True)
+  notification_events = []
   with pytest.raises(HTTPException) as error:
-    approve_vehicle_registration(db, vehicle_id=31, admin_account_id=ADMIN_ID)
+    approve_vehicle_registration(
+      db, vehicle_id=31, admin_account_id=ADMIN_ID, notification_events=notification_events
+    )
   assert error.value.status_code == 409
   assert error.value.detail == VEHICLE_REGISTRATION_NOT_PENDING
   assert db.rollback_count == 1 and db.commit_count == 0 and not db.audit_rows
+  assert notification_events == []
+
+
+class FakeNotificationSession:
+  def __init__(self, *, fail_at=None, account_id=1901):
+    self.fail_at = fail_at
+    self.account_id = account_id
+    self.closed = False
+    self.add_count = 0
+    self.rollback_count = 0
+
+  def execute(self, _statement):
+    if self.fail_at == "lookup":
+      raise RuntimeError("simulated account lookup failure")
+    return FakeResult(self.account_id)
+
+  def add(self, notification):
+    self.add_count += 1
+    if self.fail_at == "insert":
+      raise RuntimeError("simulated notification insert failure")
+    notification.notification_id = 1902
+    notification.created_at = NOW
+
+  def commit(self):
+    pass
+
+  def refresh(self, _notification):
+    pass
+
+  def rollback(self):
+    self.rollback_count += 1
+
+  def close(self):
+    self.closed = True
+
+
+@pytest.mark.parametrize(
+  ("verification_status", "expected_message"),
+  [
+    ("verified", vehicle_registration_notifications.VEHICLE_REGISTRATION_APPROVED_MESSAGE),
+    ("rejected", vehicle_registration_notifications.VEHICLE_REGISTRATION_REJECTED_MESSAGE),
+  ],
+)
+def test_vehicle_registration_dispatch_uses_owner_account_id_and_vehicle_reference(
+  monkeypatch,
+  verification_status,
+  expected_message,
+):
+  notification_db = FakeNotificationSession(account_id=1901)
+  captured = []
+
+  async def capture_send(db, recipient_id, notification_type, message, **kwargs):
+    captured.append((db, recipient_id, notification_type, message, kwargs))
+
+  monkeypatch.setattr(vehicle_registration_notifications, "SessionLocal", lambda: notification_db)
+  monkeypatch.setattr(vehicle_registration_notifications, "send_targeted_notification", capture_send)
+  event = vehicle_registration_notifications.build_vehicle_registration_notification_event(
+    owner_user_id=41,
+    vehicle_id=31,
+    verification_status=verification_status,
+  )
+
+  asyncio.run(vehicle_registration_notifications.dispatch_vehicle_registration_notification(event))
+
+  assert captured == [(
+    notification_db,
+    1901,
+    NotificationType.UPDATED,
+    expected_message,
+    {"reference_type": "vehicle_registration", "reference_id": 31},
+  )]
+  assert notification_db.closed
+
+
+vehicle_registration_test_app = FastAPI()
+vehicle_registration_test_app.include_router(
+  vehicle_registrations_router,
+  prefix="/vehicles/admin/registrations",
+)
+
+
+def _admin_route_request(method, path, *, db, json_body=None):
+  original_overrides = vehicle_registration_test_app.dependency_overrides.copy()
+  vehicle_registration_test_app.dependency_overrides[get_db] = lambda: db
+  vehicle_registration_test_app.dependency_overrides[get_current_account] = lambda: SimpleNamespace(
+    account_id=ADMIN_ID,
+    role=AccountRole.ADMIN,
+  )
+
+  async def send():
+    async with httpx.AsyncClient(
+      transport=httpx.ASGITransport(
+        app=vehicle_registration_test_app,
+        raise_app_exceptions=False,
+      ),
+      base_url="http://test.local",
+    ) as client:
+      return await client.request(method, path, json=json_body)
+
+  import fastapi.dependencies.utils
+  import fastapi.routing
+  import starlette.concurrency
+
+  modules = (fastapi.dependencies.utils, fastapi.routing, starlette.concurrency)
+  originals = [(module, module.run_in_threadpool) for module in modules]
+
+  async def run_inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
+
+  try:
+    for module in modules:
+      module.run_in_threadpool = run_inline
+    return asyncio.run(send())
+  finally:
+    for module, original in originals:
+      module.run_in_threadpool = original
+    vehicle_registration_test_app.dependency_overrides.clear()
+    vehicle_registration_test_app.dependency_overrides.update(original_overrides)
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+@pytest.mark.parametrize("failure_stage", ["lookup", "insert", "websocket"])
+def test_admin_decision_response_is_unchanged_when_notification_delivery_fails(
+  monkeypatch,
+  decision,
+  failure_stage,
+):
+  db = FakeDB([_vehicle()])
+  notification_db = FakeNotificationSession(
+    fail_at=failure_stage if failure_stage in ("lookup", "insert") else None
+  )
+
+  def notification_session_factory():
+    assert db.commit_count == 1
+    assert notification_db is not db
+    return notification_db
+
+  monkeypatch.setattr(vehicle_registration_notifications, "SessionLocal", notification_session_factory)
+
+  async def websocket_failure(*_args, **_kwargs):
+    raise RuntimeError("simulated websocket failure")
+
+  if failure_stage == "websocket":
+    from app.routers import notifications as notifications_router_module
+
+    monkeypatch.setattr(notifications_router_module.manager, "send_to", websocket_failure)
+
+  path = f"/vehicles/admin/registrations/31/{decision}"
+  response = _admin_route_request(
+    "POST",
+    path,
+    db=db,
+    json_body={"reason": "Needs a clearer document"} if decision == "reject" else None,
+  )
+
+  assert response.status_code == 200
+  assert response.json() == {
+    "vehicle_id": 31,
+    "verification_status": "verified" if decision == "approve" else "rejected",
+  }
+  assert db.commit_count == 1
+  assert notification_db.closed
+  if failure_stage == "lookup":
+    assert notification_db.add_count == 0
+  elif failure_stage == "insert":
+    assert notification_db.add_count == 1
+  else:
+    assert notification_db.add_count == 1
+
+
+@pytest.mark.parametrize("scenario", ["repeat", "lost_claim", "commit_failure"])
+def test_failed_or_repeated_admin_review_does_not_start_notification_dispatch(monkeypatch, scenario):
+  if scenario == "repeat":
+    db = FakeDB([_vehicle(status_value="verified")])
+    expected_status = 409
+  elif scenario == "lost_claim":
+    db = FakeDB([_vehicle()], lose_claim=True)
+    expected_status = 409
+  else:
+    db = FakeDB([_vehicle()], fail_commit=True)
+    expected_status = 500
+
+  session_factory_calls = []
+
+  def unexpected_session():
+    session_factory_calls.append(True)
+    return FakeNotificationSession()
+
+  monkeypatch.setattr(vehicle_registration_notifications, "SessionLocal", unexpected_session)
+  response = _admin_route_request(
+    "POST",
+    "/vehicles/admin/registrations/31/approve",
+    db=db,
+    json_body=None,
+  )
+
+  assert response.status_code == expected_status
+  assert session_factory_calls == []
 
 
 def test_vehicle_reject_reason_trims_and_validates_length():
