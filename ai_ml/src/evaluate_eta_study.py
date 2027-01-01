@@ -46,6 +46,17 @@ TUKEY_IQR_MULTIPLIER = 1.5
 MIN_TREND_CHECKPOINTS = 4
 MIN_WILCOXON_PAIRED_LEGS = 6
 RF_PARAMS = {"n_estimators": 200, "min_samples_leaf": 5, "random_state": 42, "n_jobs": 1}
+GROWTH_HOLDOUT_FRACTION = 0.20
+GROWTH_MIN_TRAINING_LEGS = 30
+GROWTH_TRAINING_LEG_STEP = 5
+PREDICTION_BASE_COLUMNS = (
+  "trip_id", "actual", "prediction", "algorithm", "route_id", "evaluation_type", "scenario",
+)
+PREDICTION_ANALYSIS_COLUMNS = (
+  "checkpoint_label", "training_legs", "snapshot_index", "progress", "local_hour", "day_of_week",
+  *MODEL_FEATURE_COLUMNS,
+)
+PREDICTION_CSV_COLUMNS = PREDICTION_BASE_COLUMNS + PREDICTION_ANALYSIS_COLUMNS
 ALGORITHM_NAMES = {
   "hgbr": "HGBR",
   "random_forest": "Random Forest",
@@ -59,6 +70,7 @@ HORIZONS = {
   "75": 0.25,
 }
 LIVE_FAILURE_ORDER = ("failure_reason", "unavailable_source", "schema_version", "missing_error_seconds")
+REQUIRED_THRESHOLD_KEYS = frozenset(("min_minutes", "max_minutes", "min_pings", "min_matched_pings"))
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -289,7 +301,9 @@ def _baseline_only(test_rows: pd.DataFrame) -> pd.DataFrame:
   return rows
 
 
-def _database_counts_and_current_export() -> tuple[int, int, list[dict[str, Any]], dict[str, Any], dict[str, int]]:
+def _database_counts_and_current_export(
+  thresholds: EligibilityThresholds,
+) -> tuple[int, int, list[dict[str, Any]], dict[str, Any], dict[str, int]]:
   from sqlalchemy import func
 
   from export_training_data import collect_rows
@@ -302,7 +316,7 @@ def _database_counts_and_current_export() -> tuple[int, int, list[dict[str, Any]
     db.close()
   print(f"Database trips: {trip_count}")
   print(f"Database test-flagged trips: {test_trip_count}")
-  current_rows, current_summary, skipped = collect_rows(EligibilityThresholds())
+  current_rows, current_summary, skipped = collect_rows(thresholds)
   print(f"Eligible legs currently represented in database GPS logs: {current_summary['eligible_leg_count']}")
   return trip_count, test_trip_count, current_rows, current_summary, skipped
 
@@ -311,11 +325,39 @@ def _load_seed_rows(data_path: Path, manifest_path: Path) -> tuple[pd.DataFrame,
   if not data_path.is_file():
     raise ValueError(f"ETA export CSV is missing: {data_path}; export it before evaluation")
   raw = pd.read_csv(data_path)
+  if not manifest_path.is_file():
+    raise ValueError(
+      f"Eligibility manifest is required but missing: {manifest_path}. "
+      "Re-export the training data before evaluation."
+    )
+  try:
+    raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+  except (OSError, json.JSONDecodeError) as error:
+    raise ValueError(f"Could not read eligibility manifest {manifest_path}: {error}") from error
+  _thresholds_from_manifest(raw_manifest)
   manifest = load_and_validate_manifest(manifest_path, csv_row_count=len(raw))
   if raw.empty:
     raise ValueError(f"ETA export CSV contains no eligible snapshots: {data_path}")
   validated = _validate_export_eligibility(raw, manifest)
   return validated, manifest
+
+
+def _thresholds_from_manifest(manifest: dict[str, Any]) -> EligibilityThresholds:
+  """Build evaluator thresholds without silently reverting to defaults."""
+  try:
+    values = manifest["thresholds"]
+    if not isinstance(values, dict):
+      raise TypeError("thresholds must be an object")
+    missing = REQUIRED_THRESHOLD_KEYS - values.keys()
+    unexpected = values.keys() - REQUIRED_THRESHOLD_KEYS
+    if missing or unexpected:
+      raise ValueError(
+        f"threshold keys must be exactly {sorted(REQUIRED_THRESHOLD_KEYS)}; "
+        f"missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+      )
+    return EligibilityThresholds(**values)
+  except (KeyError, TypeError, ValueError) as error:
+    raise ValueError(f"ETA export manifest is missing or has invalid thresholds: {error}") from error
 
 
 def _combine_export_and_database_rows(
@@ -498,7 +540,10 @@ def run_walk_forward(
               "training_legs": training_count, "model_version_id": None,
               "notes": f"baseline only (checkpoint zero): training floor is {training_floor} eligible legs.",
             })
-      prediction_rows.extend(baseline_rows.assign(checkpoint=checkpoint, scenario=scenario_name).to_dict(orient="records"))
+      prediction_rows.extend(baseline_rows.assign(
+        checkpoint=checkpoint, checkpoint_label=checkpoint,
+        training_legs=training_count, scenario=scenario_name,
+      ).to_dict(orient="records"))
       continue
 
     training_rows = seed_rows.loc[seed_rows[GROUP_COLUMN].astype(str).isin(training_ids)].copy()
@@ -517,8 +562,79 @@ def run_walk_forward(
       )
       metric_rows.extend(outputs)
       paired_rows.extend(pairs)
-    prediction_rows.extend(common_rows.assign(checkpoint=checkpoint, scenario=scenario_name).to_dict(orient="records"))
+    prediction_rows.extend(common_rows.assign(
+      checkpoint=checkpoint, checkpoint_label=checkpoint,
+      training_legs=training_count, scenario=scenario_name,
+    ).to_dict(orient="records"))
   return metric_rows, paired_rows, prediction_rows
+
+
+def fixed_holdout_growth_splits(seed_rows: pd.DataFrame) -> tuple[list[tuple[int, list[str], list[str]]], str | None]:
+  """Return expanding training prefixes and one fixed newest-leg holdout."""
+  legs = _route_leg_table(seed_rows).copy()
+  legs["time_arrived"] = pd.to_datetime(legs["time_arrived"], utc=True, errors="coerce")
+  legs = legs.dropna(subset=["time_arrived"]).sort_values(["time_arrived", GROUP_COLUMN]).reset_index(drop=True)
+  trip_ids = legs[GROUP_COLUMN].astype(str).tolist()
+  holdout_count = math.floor(len(trip_ids) * GROWTH_HOLDOUT_FRACTION)
+  if holdout_count < 1:
+    return [], f"growth analysis skipped: fewer than {math.ceil(1 / GROWTH_HOLDOUT_FRACTION)} eligible legs; no 20% holdout can be formed"
+  training_ids = trip_ids[:-holdout_count]
+  holdout_ids = trip_ids[-holdout_count:]
+  if len(training_ids) < GROWTH_MIN_TRAINING_LEGS:
+    return [], f"growth analysis skipped: only {len(training_ids)} legs precede the fixed holdout; {GROWTH_MIN_TRAINING_LEGS} are required"
+
+  splits = [
+    (training_size, training_ids[:training_size], holdout_ids)
+    for training_size in range(GROWTH_MIN_TRAINING_LEGS, len(training_ids) + 1, GROWTH_TRAINING_LEG_STEP)
+  ]
+  return splits, None
+
+
+def run_fixed_holdout_growth(seed_rows: pd.DataFrame) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str | None]:
+  """Fit HGBR on growing earliest-leg prefixes against one fixed holdout."""
+  splits, skip_message = fixed_holdout_growth_splits(seed_rows)
+  if skip_message:
+    return [], [], skip_message
+
+  from sklearn.ensemble import HistGradientBoostingRegressor
+
+  metrics: list[dict[str, Any]] = []
+  predictions: list[dict[str, Any]] = []
+  rows = seed_rows.copy()
+  rows[GROUP_COLUMN] = rows[GROUP_COLUMN].astype(str)
+  for training_size, training_ids, holdout_ids in splits:
+    training_rows = rows.loc[rows[GROUP_COLUMN].isin(training_ids)].copy()
+    holdout_rows = rows.loc[rows[GROUP_COLUMN].isin(holdout_ids)].copy()
+    estimator = HistGradientBoostingRegressor(**HGBR_PARAMS)
+    estimator.fit(build_features(training_rows), pd.to_numeric(training_rows[TARGET_COLUMN], errors="raise"))
+    values = estimator.predict(build_features(holdout_rows)).clip(0)
+
+    per_leg: list[dict[str, float]] = []
+    for trip_id, trip_rows in holdout_rows.assign(prediction=values).groupby(GROUP_COLUMN, sort=False):
+      signed_error = pd.to_numeric(trip_rows[TARGET_COLUMN], errors="raise") - trip_rows["prediction"]
+      per_leg.append({"trip_id": str(trip_id), "mae": float(signed_error.abs().mean()), "mse": float(signed_error.pow(2).mean())})
+    leg_mae = [row["mae"] for row in per_leg]
+    metrics.append({
+      "training_legs": training_size,
+      "n_legs": len(per_leg),
+      "leg_mae_min": float(pd.Series(leg_mae).mean()),
+      "median_ae_min": float(pd.Series(leg_mae).median()),
+      "rmse_min": math.sqrt(float(pd.Series([row["mse"] for row in per_leg]).mean())),
+    })
+    for source, prediction in zip(holdout_rows.to_dict(orient="records"), values):
+      predictions.append({
+        **source,
+        "trip_id": str(source[GROUP_COLUMN]),
+        "actual": float(source[TARGET_COLUMN]),
+        "prediction": float(prediction),
+        "algorithm": "hgbr",
+        "route_id": source.get("route_id"),
+        "evaluation_type": "backtest",
+        "scenario": "all_eligible",
+        "checkpoint_label": f"growth-hgbr-{training_size:05d}",
+        "training_legs": training_size,
+      })
+  return metrics, _prepare_prediction_csv_rows(predictions), None
 
 
 def _prediction_drop_reason(row: Any) -> str | None:
@@ -746,7 +862,19 @@ def run_live_evaluation(
         for algorithm in route_algorithms:
           pred_col = f"prediction_{algorithm}"
           if pred_col in subset:
-            scatter_rows.extend(subset[[GROUP_COLUMN, TARGET_COLUMN, pred_col, "route_id"]].rename(columns={pred_col: "prediction", TARGET_COLUMN: "actual"}).assign(algorithm=algorithm, model_version_id=version_id, scenario="tukey_filtered" if exclude_outliers else "all_eligible", evaluation_type="live").to_dict(orient="records"))
+            for source in subset.to_dict(orient="records"):
+              scatter_rows.append({
+                **source,
+                "trip_id": str(source[GROUP_COLUMN]),
+                "actual": float(source[TARGET_COLUMN]),
+                "prediction": None if pd.isna(source[pred_col]) else float(source[pred_col]),
+                "algorithm": algorithm,
+                "route_id": source.get("route_id"),
+                "evaluation_type": "live",
+                "scenario": "tukey_filtered" if exclude_outliers else "all_eligible",
+                "checkpoint_label": version_label,
+                "training_legs": training_count,
+              })
   return output_rows, paired_rows, dict(drop_counts), scatter_rows
 
 
@@ -767,11 +895,64 @@ def _run_walk_forward_scenarios(
   }
 
 
-def _write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
+def _decode_cyclic_feature(row: dict[str, Any], name: str, period: int) -> int | None:
+  sine = pd.to_numeric(pd.Series([row.get(f"{name}_sin")]), errors="coerce").iloc[0]
+  cosine = pd.to_numeric(pd.Series([row.get(f"{name}_cos")]), errors="coerce").iloc[0]
+  if pd.isna(sine) or pd.isna(cosine):
+    return None
+  angle = math.atan2(float(sine), float(cosine)) % (2 * math.pi)
+  return int(round(angle * period / (2 * math.pi))) % period
+
+
+def _prepare_prediction_csv_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+  """Append analysis metadata while retaining the original prediction fields."""
+  prepared: list[dict[str, Any]] = []
+  snapshot_times: dict[tuple[str, str, str], set[int]] = {}
+  for index, source in enumerate(rows):
+    row = dict(source)
+    trip_id = str(row.get("trip_id", row.get(GROUP_COLUMN, "")))
+    evaluation_type = str(row.get("evaluation_type", "backtest"))
+    scenario = str(row.get("scenario", "all_eligible"))
+    timestamp = pd.to_datetime(row.get("recorded_at"), utc=True, errors="coerce")
+    snapshot_ms = int(timestamp.value // 1_000_000) if pd.notna(timestamp) else index
+    snapshot_times.setdefault((trip_id, evaluation_type, scenario), set()).add(snapshot_ms)
+    row["trip_id"] = trip_id
+    row["evaluation_type"] = evaluation_type
+    row["scenario"] = scenario
+    row["checkpoint_label"] = row.get("checkpoint_label", row.get("checkpoint", ""))
+    row["training_legs"] = row.get("training_legs", 0)
+    remaining_fraction = pd.to_numeric(pd.Series([row.get("remaining_route_fraction")]), errors="coerce").iloc[0]
+    row["progress"] = float(1 - remaining_fraction) if pd.notna(remaining_fraction) else None
+    if row.get("local_hour") is None or pd.isna(row.get("local_hour")):
+      row["local_hour"] = _decode_cyclic_feature(row, "local_hour", 24)
+    if row.get("day_of_week") is None or pd.isna(row.get("day_of_week")):
+      row["day_of_week"] = _decode_cyclic_feature(row, "day_of_week", 7)
+    for column in MODEL_FEATURE_COLUMNS:
+      row.setdefault(column, None)
+    row["_snapshot_group"] = (trip_id, evaluation_type, scenario)
+    row["_snapshot_ms"] = snapshot_ms
+    prepared.append(row)
+
+  snapshot_indices = {
+    group: {timestamp: index for index, timestamp in enumerate(sorted(times), start=1)}
+    for group, times in snapshot_times.items()
+  }
+  output: list[dict[str, Any]] = []
+  for row in prepared:
+    row["snapshot_index"] = snapshot_indices[row["_snapshot_group"]][row["_snapshot_ms"]]
+    output.append({column: row.get(column) for column in PREDICTION_CSV_COLUMNS})
+  return output
+
+
+def _write_csv(path: Path, rows: list[dict[str, Any]], *, fieldnames: tuple[str, ...] | None = None) -> None:
   if not rows:
-    path.write_text("\n", encoding="utf-8")
+    if fieldnames:
+      with path.open("w", newline="", encoding="utf-8") as handle:
+        csv.DictWriter(handle, fieldnames=fieldnames).writeheader()
+    else:
+      path.write_text("\n", encoding="utf-8")
     return
-  columns = list(dict.fromkeys(key for row in rows for key in row))
+  columns = list(fieldnames) if fieldnames else list(dict.fromkeys(key for row in rows for key in row))
   with path.open("w", newline="", encoding="utf-8") as handle:
     writer = csv.DictWriter(handle, fieldnames=columns, extrasaction="ignore")
     writer.writeheader()
@@ -855,7 +1036,7 @@ def _write_markdown(
     "",
     "## Eligibility and exclusions", "",
     "Part 1 export manifest counts:", "",
-    "```json", json.dumps({"not_completed_count": manifest.get("not_completed_count"), "per_rule_counts": manifest.get("per_rule_counts"), "eligible_legs_per_route": manifest.get("eligible_legs_per_route")}, indent=2), "```", "",
+    "```json", json.dumps({"thresholds": manifest.get("thresholds"), "not_completed_count": manifest.get("not_completed_count"), "per_rule_counts": manifest.get("per_rule_counts"), "eligible_legs_per_route": manifest.get("eligible_legs_per_route")}, indent=2), "```", "",
     "Current database eligibility counts (separate from archived export counts):", "",
     "```json", json.dumps({"not_completed_count": current_summary.get("not_completed_count"), "per_rule_counts": current_summary.get("per_rule_counts"), "eligible_legs_per_route": current_summary.get("eligible_legs_per_route")}, indent=2), "```", "",
     f"GPS pings skipped by the current export collector: `{json.dumps(current_summary.get('skipped_pings', {}))}`", "",
@@ -940,9 +1121,10 @@ def evaluate(
     raise ValueError("--checkpoint-size must be at least 1")
   if study_window_start.tzinfo is None:
     raise ValueError("--study-window-start must include a timezone")
-  trip_count, test_count, database_rows, current_summary, skipped = _database_counts_and_current_export()
-  current_summary["skipped_pings"] = skipped
   csv_rows, manifest = _load_seed_rows(data_path, manifest_path)
+  thresholds = _thresholds_from_manifest(manifest)
+  trip_count, test_count, database_rows, current_summary, skipped = _database_counts_and_current_export(thresholds)
+  current_summary["skipped_pings"] = skipped
   merged, eligible_ids = _combine_export_and_database_rows(csv_rows, database_rows)
   print(f"Eligible legs across export and current database: {len(eligible_ids)}")
   print_manifest_summary(manifest, prefix="Part 1 export manifest")
@@ -959,6 +1141,9 @@ def evaluate(
     seed, checkpoint_size=checkpoint_size, with_ridge=with_ridge,
     outlier_reference_rows=merged,
   )
+  growth_metrics, growth_predictions, growth_skip_message = run_fixed_holdout_growth(seed)
+  if growth_skip_message:
+    print(growth_skip_message)
   db = SessionLocal()
   try:
     live_rows: list[dict[str, Any]] = []
@@ -989,6 +1174,8 @@ def evaluate(
     metric_path = report_dir / "metrics.csv"
     paired_path = report_dir / "paired_tests.csv"
     prediction_path = report_dir / "predictions.csv"
+    growth_prediction_path = report_dir / "growth_predictions.csv"
+    growth_metric_path = report_dir / "growth_metrics.csv"
     summary_path = report_dir / "summary.md"
 
     # Make CSVs from records, preserving both walk-forward and live predictions.
@@ -1001,9 +1188,27 @@ def evaluate(
           for algorithm in ("hgbr", "random_forest", "baseline", "ridge"):
             pred_key = f"prediction_{algorithm}"
             if row.get(pred_key) is not None:
-              scatter_predictions.append({"trip_id": row.get(GROUP_COLUMN), "actual": row.get(TARGET_COLUMN), "prediction": row[pred_key], "algorithm": algorithm, "route_id": row.get("route_id"), "evaluation_type": "backtest", "scenario": row.get("scenario", "all_eligible")})
+              scatter_predictions.append({
+                **row,
+                "trip_id": row.get(GROUP_COLUMN),
+                "actual": row.get(TARGET_COLUMN),
+                "prediction": row[pred_key],
+                "algorithm": algorithm,
+                "route_id": row.get("route_id"),
+                "evaluation_type": "backtest",
+                "scenario": row.get("scenario", "all_eligible"),
+              })
         elif row.get("prediction_baseline") is not None:
-          scatter_predictions.append({"trip_id": row.get(GROUP_COLUMN), "actual": row.get(TARGET_COLUMN), "prediction": row["prediction_baseline"], "algorithm": "baseline", "route_id": row.get("route_id"), "evaluation_type": "backtest", "scenario": row.get("scenario", "all_eligible")})
+          scatter_predictions.append({
+            **row,
+            "trip_id": row.get(GROUP_COLUMN),
+            "actual": row.get(TARGET_COLUMN),
+            "prediction": row["prediction_baseline"],
+            "algorithm": "baseline",
+            "route_id": row.get("route_id"),
+            "evaluation_type": "backtest",
+            "scenario": row.get("scenario", "all_eligible"),
+          })
     _write_csv(metric_path, all_metrics)
     paired_csv_rows: list[dict[str, Any]] = [
       {"row_type": "test_summary", "comparison": key, **value}
@@ -1029,7 +1234,11 @@ def evaluate(
           "hgbr_minus_comparator_mae_min": hgbr_error - comparator_error,
         })
     _write_csv(paired_path, paired_csv_rows)
-    _write_csv(prediction_path, scatter_predictions)
+    _write_csv(prediction_path, _prepare_prediction_csv_rows(scatter_predictions), fieldnames=PREDICTION_CSV_COLUMNS)
+    _write_csv(growth_prediction_path, growth_predictions, fieldnames=PREDICTION_CSV_COLUMNS)
+    _write_csv(growth_metric_path, growth_metrics, fieldnames=(
+      "training_legs", "n_legs", "leg_mae_min", "median_ae_min", "rmse_min",
+    ))
     _write_charts(report_dir, all_metrics, scatter_predictions)
     _write_markdown(
       summary_path, started=study_window_start, trip_count=trip_count,

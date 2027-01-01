@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 import inspect
+import json
 from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
@@ -477,3 +478,113 @@ def test_database_rows_are_rolled_back_unless_write_is_explicit():
   study.persist_evaluation_rows(write_db, [], write=True)
   assert write_db.added == []
   assert write_db.committed
+
+
+def test_manifest_thresholds_filter_current_database_rows(monkeypatch):
+  from ai_ml.src.leg_eligibility import summarize_legs
+
+  database_leg = {
+    "trip_id": 919,
+    "route_key": "2: Route A",
+    "is_complete": True,
+    "time_arrived": "2026-01-01T08:30:00+00:00",
+    "completion_reason": "driver",
+    "is_test": False,
+    "duration_minutes": 20,
+    "gps_ping_count": 19,
+    "matched_ping_count": 19,
+  }
+
+  class FakeQuery:
+    def filter(self, *_args):
+      return self
+
+    def scalar(self):
+      return 0
+
+  class FakeDb:
+    def query(self, *_args):
+      return FakeQuery()
+
+    def close(self):
+      pass
+
+  monkeypatch.setattr(study, "SessionLocal", FakeDb)
+
+  def fake_collect_rows(thresholds):
+    summary = summarize_legs([database_leg], thresholds)
+    return summary["eligible_legs"], summary, {}
+
+  monkeypatch.setattr(sys.modules["export_training_data"], "collect_rows", fake_collect_rows)
+
+  strict = study._thresholds_from_manifest({"thresholds": {
+    "min_minutes": 3, "max_minutes": 180, "min_pings": 50, "min_matched_pings": 10,
+  }})
+  strict_rows = study._database_counts_and_current_export(strict)[2]
+  assert strict_rows == []
+  _, strict_eligible_ids = study._combine_export_and_database_rows(
+    pd.DataFrame([{"trip_id": 101}]), strict_rows,
+  )
+  assert "919" not in strict_eligible_ids
+
+  permissive = study._thresholds_from_manifest({"thresholds": {
+    "min_minutes": 3, "max_minutes": 180, "min_pings": 10, "min_matched_pings": 10,
+  }})
+  permissive_rows = study._database_counts_and_current_export(permissive)[2]
+  assert [row["trip_id"] for row in permissive_rows] == [919]
+  _, permissive_eligible_ids = study._combine_export_and_database_rows(
+    pd.DataFrame([{"trip_id": 101}]), permissive_rows,
+  )
+  assert "919" in permissive_eligible_ids
+
+
+@pytest.mark.parametrize("manifest", [
+  {},
+  {"thresholds": {"min_minutes": 3, "max_minutes": 180, "min_pings": 10}},
+  {"thresholds": {"min_minutes": 3, "max_minutes": 2, "min_pings": 10, "min_matched_pings": 10}},
+  {"thresholds": None},
+])
+def test_missing_or_invalid_manifest_thresholds_raise_clear_error(manifest):
+  with pytest.raises(ValueError, match="manifest is missing or has invalid thresholds"):
+    study._thresholds_from_manifest(manifest)
+
+
+@pytest.mark.parametrize("manifest", [
+  {},
+  {"thresholds": {"min_minutes": 3, "max_minutes": 180, "min_pings": 10}},
+  {"thresholds": {"min_minutes": 3, "max_minutes": 2, "min_pings": 10, "min_matched_pings": 10}},
+])
+def test_trainer_rejects_missing_or_invalid_manifest_thresholds(tmp_path, manifest):
+  path = tmp_path / "manifest.json"
+  path.write_text(json.dumps(manifest), encoding="utf-8")
+
+  with pytest.raises(ValueError, match="manifest is missing or has invalid thresholds"):
+    train_model._validate_manifest_thresholds(path)
+
+
+def test_summary_eligibility_section_prints_export_thresholds(tmp_path):
+  path = tmp_path / "summary.md"
+  one_leg = synthetic_rows(1)
+  study._write_markdown(
+    path,
+    started=datetime(2026, 1, 1, tzinfo=timezone.utc),
+    trip_count=1,
+    test_count=0,
+    eligible_count=1,
+    seed_legs=one_leg,
+    live_legs=one_leg.iloc[0:0].copy(),
+    manifest={
+      "thresholds": {"min_minutes": 3, "max_minutes": 180, "min_pings": 50, "min_matched_pings": 10},
+      "not_completed_count": 0,
+      "per_rule_counts": {},
+      "eligible_legs_per_route": {},
+    },
+    current_summary={"not_completed_count": 0, "per_rule_counts": {}, "eligible_legs_per_route": {}},
+    route_outliers={},
+    metrics=[],
+    stats={},
+    dropped={},
+  )
+
+  report = path.read_text(encoding="utf-8")
+  assert '"min_pings": 50' in report

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import importlib
+import math
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from time import perf_counter
@@ -21,6 +22,7 @@ MAX_ETA_MINUTES = 240.0
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[3] / "ai_ml" / "models" / "eta_model.joblib"
 _MODEL_CACHE_KEY: tuple[int | None, str] | None = None
 _MODEL_CACHE: tuple[Any, Any] | None = None
+_MODEL_FAILURE_LOGGED: set[int | None] = set()
 
 
 @dataclass(frozen=True)
@@ -51,19 +53,49 @@ def baseline_eta_minutes(sample: dict[str, Any]) -> float | None:
   return _baseline_eta(features)
 
 
+def _log_model_failure_once(model_version_id: int | None, message: str, *args: Any) -> None:
+  if model_version_id in _MODEL_FAILURE_LOGGED:
+    return
+  _MODEL_FAILURE_LOGGED.add(model_version_id)
+  logger.warning(message, *args)
+
+
 def _load_estimator(
   model_path: Path,
   model_version_id: int | None,
 ) -> tuple[Any, Any] | None:
   global _MODEL_CACHE_KEY, _MODEL_CACHE
-  cache_key = (model_version_id, str(model_path.resolve()))
+  try:
+    resolved_path = model_path.resolve()
+  except Exception as error:
+    cache_key = (model_version_id, str(model_path))
+    if _MODEL_CACHE_KEY == cache_key:
+      return _MODEL_CACHE
+    _MODEL_CACHE_KEY = cache_key
+    _MODEL_CACHE = None
+    _log_model_failure_once(
+      model_version_id,
+      "Could not load ETA model version %s (%s); using distance/speed fallback",
+      model_version_id,
+      type(error).__name__,
+    )
+    return None
+
+  cache_key = (model_version_id, str(resolved_path))
   if _MODEL_CACHE_KEY == cache_key:
     return _MODEL_CACHE
   _MODEL_CACHE_KEY = cache_key
   _MODEL_CACHE = None
-  if not model_path.is_file():
-    return None
   try:
+    if not resolved_path.is_file():
+      _log_model_failure_once(
+        model_version_id,
+        "ETA model version %s is missing file %s; using distance/speed fallback",
+        model_version_id,
+        model_path.name,
+      )
+      return None
+
     import_started = perf_counter()
     import sklearn  # noqa: F401 - a model artifact requires scikit-learn to deserialize
     joblib = importlib.import_module("joblib")
@@ -71,7 +103,7 @@ def _load_estimator(
     dependency_import_seconds = perf_counter() - import_started
 
     load_started = perf_counter()
-    bundle = joblib.load(model_path)
+    bundle = joblib.load(resolved_path)
     artifact_load_seconds = perf_counter() - load_started
     if bundle.get("schema_version") != SCHEMA_VERSION:
       raise ValueError("ETA model feature schema does not match this application")
@@ -85,11 +117,13 @@ def _load_estimator(
       artifact_load_seconds,
     )
     return _MODEL_CACHE
-  except ImportError:
-    logger.warning("ETA model packages are unavailable; using distance/speed fallback")
-    return None
-  except (OSError, KeyError, AttributeError) as error:
-    logger.exception("Could not load active ETA model: %s", error)
+  except Exception as error:
+    _log_model_failure_once(
+      model_version_id,
+      "Could not load ETA model version %s (%s); using distance/speed fallback",
+      model_version_id,
+      type(error).__name__,
+    )
     return None
 
 
@@ -127,6 +161,18 @@ def predict_eta(
     return fallback_estimate or EtaEstimate(None, "unavailable")
 
   estimator, pd = cached
-  frame = pd.DataFrame([[features[column] for column in FEATURE_COLUMNS]], columns=FEATURE_COLUMNS)
-  prediction = max(0.0, float(estimator.predict(frame)[0]))
+  try:
+    frame = pd.DataFrame([[features[column] for column in FEATURE_COLUMNS]], columns=FEATURE_COLUMNS)
+    raw_prediction = float(estimator.predict(frame)[0])
+    if not math.isfinite(raw_prediction):
+      raise ValueError("ETA model returned a non-finite prediction")
+    prediction = max(0.0, raw_prediction)
+  except Exception as error:
+    _log_model_failure_once(
+      model_version_id,
+      "ETA inference failed for model version %s (%s); using distance/speed fallback",
+      model_version_id,
+      type(error).__name__,
+    )
+    return fallback_estimate or EtaEstimate(None, "unavailable")
   return EtaEstimate(round(min(prediction, MAX_ETA_MINUTES), 1), "trained_model", model_version_id)
