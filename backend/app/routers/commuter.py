@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.permissions import get_driver_profile, require_role
@@ -29,6 +29,7 @@ PH = ZoneInfo("Asia/Manila")
 LICENSE_VISIBLE_PREFIX = 3
 LICENSE_VISIBLE_SUFFIX = 3
 LICENSE_MIN_PARTIAL_LENGTH = LICENSE_VISIBLE_PREFIX + LICENSE_VISIBLE_SUFFIX + 4
+MAX_PUBLIC_VEHICLE_PATH_POINTS = 1000
 
 
 def _active_passenger_count(db: Session, route_id: int, now: datetime) -> int:
@@ -114,6 +115,16 @@ class CommuterVehicleDriverResponse(BaseModel):
   photo_url: str | None
 
 
+class PublicVehiclePathPoint(BaseModel):
+  latitude: float
+  longitude: float
+  recorded_at: datetime
+
+
+class PublicVehiclePathResponse(BaseModel):
+  points: list[PublicVehiclePathPoint]
+
+
 class TerminalGeofenceResponse(BaseModel):
   terminal_name: str
   min_latitude: float
@@ -160,6 +171,41 @@ def _format_driver_name(first_name: str, last_name: str) -> str:
   first = first_name.strip()
   last = last_name.strip()
   return f"{first} {last[0]}." if last else first
+
+
+def _thin_public_vehicle_path(points: list[PublicVehiclePathPoint]) -> list[PublicVehiclePathPoint]:
+  """Evenly retain at most the configured number of points, including endpoints."""
+  if len(points) <= MAX_PUBLIC_VEHICLE_PATH_POINTS:
+    return points
+
+  last_input_index = len(points) - 1
+  last_output_index = MAX_PUBLIC_VEHICLE_PATH_POINTS - 1
+  return [
+    points[round(index * last_input_index / last_output_index)]
+    for index in range(MAX_PUBLIC_VEHICLE_PATH_POINTS)
+  ]
+
+
+def _public_vehicle_path_trip_statement(vehicle_id: int):
+  """Select the newest incomplete trip ID without loading its driver."""
+  return (
+    select(Trip.trip_id)
+    .where(
+      Trip.vehicle_id == vehicle_id,
+      Trip.is_complete.is_(False),
+    )
+    .order_by(Trip.time_departed.desc())
+    .limit(1)
+  )
+
+
+def _public_vehicle_path_points_statement(trip_id: int):
+  """Select only public path fields, in deterministic oldest-first order."""
+  return (
+    select(GpsLog.latitude, GpsLog.longitude, GpsLog.recorded_at)
+    .where(GpsLog.trip_id == trip_id)
+    .order_by(GpsLog.recorded_at.asc(), GpsLog.gps_log_id.asc())
+  )
 
 
 def _mask_license_number(license_number: str | None) -> str:
@@ -336,6 +382,41 @@ def get_public_vehicle_driver(
     license_status=_license_status(license_expiry, datetime.now(PH).date()),
     photo_url=None,
   )
+
+
+@router.get("/vehicles/{vehicle_id}/path", response_model=PublicVehiclePathResponse)
+def get_public_vehicle_path(
+  vehicle_id: int,
+  response: Response,
+  db: Session = Depends(get_db),
+):
+  vehicle_status = db.execute(
+    select(Vehicle.activity_status).where(Vehicle.vehicle_id == vehicle_id)
+  ).scalar_one_or_none()
+  if vehicle_status != VehicleActivityStatus.ON_ROUTE:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail="Vehicle path not available",
+    )
+
+  trip_id = db.execute(_public_vehicle_path_trip_statement(vehicle_id)).scalar_one_or_none()
+  if trip_id is None:
+    raise HTTPException(
+      status_code=status.HTTP_404_NOT_FOUND,
+      detail="Vehicle path not available",
+    )
+
+  rows = db.execute(_public_vehicle_path_points_statement(trip_id)).all()
+  points = _thin_public_vehicle_path([
+    PublicVehiclePathPoint(
+      latitude=float(row.latitude),
+      longitude=float(row.longitude),
+      recorded_at=row.recorded_at,
+    )
+    for row in rows
+  ])
+  response.headers["Cache-Control"] = "no-store"
+  return PublicVehiclePathResponse(points=points)
 
 
 @router.get("/delay-notices", response_model=list[PublicDelayNotice])
