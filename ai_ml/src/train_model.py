@@ -54,6 +54,7 @@ DEFAULT_DATA_PATH = AI_ML_ROOT / "data" / "trips_export.csv"
 DEFAULT_VERSION_DIR = BACKEND_ROOT / "app" / "eta_models" / "versions"
 MIN_TRIPS = 30
 MIN_SNAPSHOTS = 200
+REQUIRED_THRESHOLD_KEYS = frozenset(("min_minutes", "max_minutes", "min_pings", "min_matched_pings"))
 HGBR_PARAMS = {
     "loss": "absolute_error",
     "learning_rate": 0.06,
@@ -74,6 +75,30 @@ LEG_METADATA_COLUMNS = (
     "gps_ping_count",
     "matched_ping_count",
 )
+
+
+def _validate_manifest_thresholds(path: Path) -> EligibilityThresholds:
+    """Require the complete export policy before the shared loader normalizes it."""
+    if not path.is_file():
+        raise ValueError(
+            f"Eligibility manifest is required but missing: {path}. "
+            "Re-export the training data before training."
+        )
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        values = manifest["thresholds"]
+        if not isinstance(values, dict):
+            raise TypeError("thresholds must be an object")
+        missing = REQUIRED_THRESHOLD_KEYS - values.keys()
+        unexpected = values.keys() - REQUIRED_THRESHOLD_KEYS
+        if missing or unexpected:
+            raise ValueError(
+                f"threshold keys must be exactly {sorted(REQUIRED_THRESHOLD_KEYS)}; "
+                f"missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+            )
+        return EligibilityThresholds(**values)
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Eligibility manifest is missing or has invalid thresholds: {error}") from error
 
 
 def _normalize_route_counts(route_counts: object) -> object:
@@ -230,6 +255,7 @@ def train(
     except pd.errors.EmptyDataError as error:
         raise ValueError(f"No ETA training rows found in {data_path}") from error
     manifest_path = manifest_path or data_path.with_suffix(".manifest.json")
+    _validate_manifest_thresholds(manifest_path)
     manifest = load_and_validate_manifest(manifest_path, csv_row_count=len(raw))
     print_manifest_summary(manifest, prefix="Training eligibility")
     if raw.empty:

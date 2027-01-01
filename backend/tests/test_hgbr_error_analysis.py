@@ -157,8 +157,10 @@ def test_growth_metrics_do_not_enter_existing_database_insert_payload(monkeypatc
 
   fake_db = FakeDb()
   monkeypatch.setattr(study, "SessionLocal", lambda: fake_db)
-  monkeypatch.setattr(study, "_database_counts_and_current_export", lambda: (8, 0, [], {"eligible_leg_count": 8}, {}))
-  monkeypatch.setattr(study, "_load_seed_rows", lambda *_: (source_rows, {"manifest": True}))
+  monkeypatch.setattr(study, "_database_counts_and_current_export", lambda _thresholds: (8, 0, [], {"eligible_leg_count": 8}, {}))
+  monkeypatch.setattr(study, "_load_seed_rows", lambda *_: (source_rows, {"thresholds": {
+    "min_minutes": 3, "max_minutes": 180, "min_pings": 10, "min_matched_pings": 10,
+  }}))
   monkeypatch.setattr(study, "print_manifest_summary", lambda *args, **kwargs: None)
   monkeypatch.setattr(study, "_combine_export_and_database_rows", lambda *_: (source_rows.copy(), set(source_rows.trip_id)))
   monkeypatch.setattr(study, "_run_walk_forward_scenarios", lambda *args, **kwargs: (metric_rows, [], [], {}))

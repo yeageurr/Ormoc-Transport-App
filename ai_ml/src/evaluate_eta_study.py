@@ -70,6 +70,7 @@ HORIZONS = {
   "75": 0.25,
 }
 LIVE_FAILURE_ORDER = ("failure_reason", "unavailable_source", "schema_version", "missing_error_seconds")
+REQUIRED_THRESHOLD_KEYS = frozenset(("min_minutes", "max_minutes", "min_pings", "min_matched_pings"))
 
 
 def parse_timestamp(value: str) -> datetime:
@@ -300,7 +301,9 @@ def _baseline_only(test_rows: pd.DataFrame) -> pd.DataFrame:
   return rows
 
 
-def _database_counts_and_current_export() -> tuple[int, int, list[dict[str, Any]], dict[str, Any], dict[str, int]]:
+def _database_counts_and_current_export(
+  thresholds: EligibilityThresholds,
+) -> tuple[int, int, list[dict[str, Any]], dict[str, Any], dict[str, int]]:
   from sqlalchemy import func
 
   from export_training_data import collect_rows
@@ -313,7 +316,7 @@ def _database_counts_and_current_export() -> tuple[int, int, list[dict[str, Any]
     db.close()
   print(f"Database trips: {trip_count}")
   print(f"Database test-flagged trips: {test_trip_count}")
-  current_rows, current_summary, skipped = collect_rows(EligibilityThresholds())
+  current_rows, current_summary, skipped = collect_rows(thresholds)
   print(f"Eligible legs currently represented in database GPS logs: {current_summary['eligible_leg_count']}")
   return trip_count, test_trip_count, current_rows, current_summary, skipped
 
@@ -322,11 +325,39 @@ def _load_seed_rows(data_path: Path, manifest_path: Path) -> tuple[pd.DataFrame,
   if not data_path.is_file():
     raise ValueError(f"ETA export CSV is missing: {data_path}; export it before evaluation")
   raw = pd.read_csv(data_path)
+  if not manifest_path.is_file():
+    raise ValueError(
+      f"Eligibility manifest is required but missing: {manifest_path}. "
+      "Re-export the training data before evaluation."
+    )
+  try:
+    raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+  except (OSError, json.JSONDecodeError) as error:
+    raise ValueError(f"Could not read eligibility manifest {manifest_path}: {error}") from error
+  _thresholds_from_manifest(raw_manifest)
   manifest = load_and_validate_manifest(manifest_path, csv_row_count=len(raw))
   if raw.empty:
     raise ValueError(f"ETA export CSV contains no eligible snapshots: {data_path}")
   validated = _validate_export_eligibility(raw, manifest)
   return validated, manifest
+
+
+def _thresholds_from_manifest(manifest: dict[str, Any]) -> EligibilityThresholds:
+  """Build evaluator thresholds without silently reverting to defaults."""
+  try:
+    values = manifest["thresholds"]
+    if not isinstance(values, dict):
+      raise TypeError("thresholds must be an object")
+    missing = REQUIRED_THRESHOLD_KEYS - values.keys()
+    unexpected = values.keys() - REQUIRED_THRESHOLD_KEYS
+    if missing or unexpected:
+      raise ValueError(
+        f"threshold keys must be exactly {sorted(REQUIRED_THRESHOLD_KEYS)}; "
+        f"missing={sorted(missing)}, unexpected={sorted(unexpected)}"
+      )
+    return EligibilityThresholds(**values)
+  except (KeyError, TypeError, ValueError) as error:
+    raise ValueError(f"ETA export manifest is missing or has invalid thresholds: {error}") from error
 
 
 def _combine_export_and_database_rows(
@@ -1005,7 +1036,7 @@ def _write_markdown(
     "",
     "## Eligibility and exclusions", "",
     "Part 1 export manifest counts:", "",
-    "```json", json.dumps({"not_completed_count": manifest.get("not_completed_count"), "per_rule_counts": manifest.get("per_rule_counts"), "eligible_legs_per_route": manifest.get("eligible_legs_per_route")}, indent=2), "```", "",
+    "```json", json.dumps({"thresholds": manifest.get("thresholds"), "not_completed_count": manifest.get("not_completed_count"), "per_rule_counts": manifest.get("per_rule_counts"), "eligible_legs_per_route": manifest.get("eligible_legs_per_route")}, indent=2), "```", "",
     "Current database eligibility counts (separate from archived export counts):", "",
     "```json", json.dumps({"not_completed_count": current_summary.get("not_completed_count"), "per_rule_counts": current_summary.get("per_rule_counts"), "eligible_legs_per_route": current_summary.get("eligible_legs_per_route")}, indent=2), "```", "",
     f"GPS pings skipped by the current export collector: `{json.dumps(current_summary.get('skipped_pings', {}))}`", "",
@@ -1090,9 +1121,10 @@ def evaluate(
     raise ValueError("--checkpoint-size must be at least 1")
   if study_window_start.tzinfo is None:
     raise ValueError("--study-window-start must include a timezone")
-  trip_count, test_count, database_rows, current_summary, skipped = _database_counts_and_current_export()
-  current_summary["skipped_pings"] = skipped
   csv_rows, manifest = _load_seed_rows(data_path, manifest_path)
+  thresholds = _thresholds_from_manifest(manifest)
+  trip_count, test_count, database_rows, current_summary, skipped = _database_counts_and_current_export(thresholds)
+  current_summary["skipped_pings"] = skipped
   merged, eligible_ids = _combine_export_and_database_rows(csv_rows, database_rows)
   print(f"Eligible legs across export and current database: {len(eligible_ids)}")
   print_manifest_summary(manifest, prefix="Part 1 export manifest")
