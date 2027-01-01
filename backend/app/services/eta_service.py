@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 PH = ZoneInfo("Asia/Manila")
 MAX_FIX_AGE_SECONDS = 60
 AVAILABLE_SOURCES = ("trained_model", "distance_speed_fallback")
-PROJECT_ROOT = Path(__file__).resolve().parents[3]
+BACKEND_ROOT = Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True)
@@ -139,8 +139,7 @@ def resolve_model_path(artifact_path: str) -> Path:
   path = Path(artifact_path)
   if path.is_absolute():
     return path
-  backend_root = PROJECT_ROOT / "backend"
-  candidates = (backend_root / path, PROJECT_ROOT / path)
+  candidates = (BACKEND_ROOT / path, BACKEND_ROOT.parent / path)
   return next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
 
 
