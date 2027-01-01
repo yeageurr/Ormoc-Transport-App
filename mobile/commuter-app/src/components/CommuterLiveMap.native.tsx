@@ -2,7 +2,7 @@ import Mapbox from '@rnmapbox/maps';
 import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { CommuterRoute, CommuterVehicle } from '@/api/publicAPI';
+import type { CommuterRoute, CommuterVehicle, PublicVehiclePathPoint } from '@/api/publicAPI';
 
 const ORMOC_CENTER: [number, number] = [124.6075, 11.0064];
 const mapboxToken = process.env.EXPO_PUBLIC_MAPBOX_ACCESS_TOKEN;
@@ -12,6 +12,7 @@ if (mapboxToken) void Mapbox.setAccessToken(mapboxToken);
 type Props = {
   routes: CommuterRoute[];
   vehicles: CommuterVehicle[];
+  selectedVehiclePath: { vehicleId: number; tripDirection: CommuterVehicle['trip_direction']; points: PublicVehiclePathPoint[] } | null;
   selectedRouteId: number | null;
   selectedVehicleId: number | null;
   approachingVehicleIds: ReadonlySet<number>;
@@ -21,9 +22,32 @@ type Props = {
   onSelectVehicle: (vehicleId: number) => void;
 };
 
-export default function CommuterLiveMap({ routes, vehicles, selectedRouteId, selectedVehicleId, approachingVehicleIds, commuterLocation, onSelectRoute, onSelectVehicle, onMapLoaded }: Props) {
+export default function CommuterLiveMap({ routes, vehicles, selectedRouteId, selectedVehicleId, selectedVehiclePath, approachingVehicleIds, commuterLocation, onSelectRoute, onSelectVehicle, onMapLoaded }: Props) {
   const selectedRoute = routes.find((route) => route.route_id === selectedRouteId) ?? null;
   const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === selectedVehicleId) ?? null;
+  const showSelectedVehiclePath = Boolean(
+    selectedVehicle
+      && selectedVehiclePath?.vehicleId === selectedVehicle.vehicle_id
+      && selectedVehiclePath.tripDirection === selectedVehicle.trip_direction
+      && selectedVehiclePath.tripDirection !== null
+      && selectedVehiclePath.points.length >= 2,
+  );
+  const selectedVehiclePathCoordinates = useMemo(
+    () => showSelectedVehiclePath
+      ? selectedVehiclePath!.points.map((point) => [point.longitude, point.latitude] as [number, number])
+      : [],
+    [selectedVehiclePath, showSelectedVehiclePath],
+  );
+  const selectedVehiclePathShape = useMemo(
+    () => selectedVehiclePathCoordinates.length >= 2
+      ? {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: { type: 'LineString' as const, coordinates: selectedVehiclePathCoordinates },
+      }
+      : { type: 'FeatureCollection' as const, features: [] },
+    [selectedVehiclePathCoordinates],
+  );
   const coordinates = selectedRoute?.route_geometry?.coordinates ?? [];
   const bounds = useMemo(() => {
     if (coordinates.length < 2) return null;
@@ -64,11 +88,17 @@ export default function CommuterLiveMap({ routes, vehicles, selectedRouteId, sel
           <Mapbox.ShapeSource key={`route-${route.route_id}`} id={`route-${route.route_id}`} shape={route.route_geometry} onPress={() => onSelectRoute(route.route_id)}>
             <Mapbox.LineLayer
               id={`route-line-${route.route_id}`}
-              style={{ lineColor: routeColor, lineWidth: selectedRouteId === route.route_id ? 7 : 4, lineOpacity: selectedRouteId === route.route_id ? 1 : 0.62, lineJoin: 'round', lineCap: 'round' }}
+              style={{ visibility: showSelectedVehiclePath ? 'none' : 'visible', lineColor: routeColor, lineWidth: selectedRouteId === route.route_id ? 7 : 4, lineOpacity: selectedRouteId === route.route_id ? 1 : 0.62, lineJoin: 'round', lineCap: 'round' }}
             />
           </Mapbox.ShapeSource>
         );
       })}
+      <Mapbox.ShapeSource id="selected-vehicle-travelled-path" shape={selectedVehiclePathShape}>
+        <Mapbox.LineLayer
+          id="selected-vehicle-travelled-path-line"
+          style={{ visibility: showSelectedVehiclePath ? 'visible' : 'none', lineColor: '#F97316', lineWidth: 5, lineJoin: 'round', lineCap: 'round' }}
+        />
+      </Mapbox.ShapeSource>
       {vehicles.map((vehicle) => (
         <Mapbox.MarkerView key={`vehicle-${vehicle.vehicle_id}`} id={`vehicle-${vehicle.vehicle_id}`} coordinate={[vehicle.longitude, vehicle.latitude]} anchor={{ x: 0.5, y: 0.5 }}>
           <VehicleMarker

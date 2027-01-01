@@ -1,11 +1,12 @@
 import { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { CommuterRoute, CommuterVehicle } from '@/api/publicAPI';
+import type { CommuterRoute, CommuterVehicle, PublicVehiclePathPoint } from '@/api/publicAPI';
 
 type Props = {
   routes: CommuterRoute[];
   vehicles: CommuterVehicle[];
+  selectedVehiclePath: { vehicleId: number; tripDirection: CommuterVehicle['trip_direction']; points: PublicVehiclePathPoint[] } | null;
   selectedRouteId: number | null;
   selectedVehicleId: number | null;
   approachingVehicleIds: ReadonlySet<number>;

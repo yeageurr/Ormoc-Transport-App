@@ -2,11 +2,11 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as Location from 'expo-location';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ActivityIndicator, Animated, AppState, BackHandler, Image, Modal, PanResponder, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { joinPassengerQueue, restorePassengerQueue, updatePassengerQueuePresence, type PassengerQueueSession } from '@/api/passengerQueueAPI';
-import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getRouteAvailability, getTerminalGeofence, getVehicleDriverProfile, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type CommuterVehicleDriverProfile, type RouteAvailability, type TerminalGeofence } from '@/api/publicAPI';
+import { getActiveDelayNotices, getCommuterRoutes, getLiveCommuterVehicles, getPublicVehiclePath, getRouteAvailability, getTerminalGeofence, getVehicleDriverProfile, type CommuterDelayNotice, type CommuterRoute, type CommuterVehicle, type CommuterVehicleDriverProfile, type PublicVehiclePathPoint, type RouteAvailability, type TerminalGeofence } from '@/api/publicAPI';
 import CommuterLiveMap from '@/components/CommuterLiveMap';
 import PassengerQueueFlow from '@/components/PassengerQueueFlow';
 import { Ionicons } from '@expo/vector-icons';
@@ -65,6 +65,45 @@ const APPROACH_MIN_CLOSING_DISTANCE_METERS = 20;
 const APPROACH_MIN_SPEED_KMH = 2;
 const LIVE_POSITION_MAX_AGE_MS = 30_000;
 const QUEUE_HEARTBEAT_INTERVAL_MS = 30_000;
+
+type SelectedVehiclePath = {
+  vehicleId: number;
+  tripDirection: CommuterVehicle['trip_direction'];
+  points: PublicVehiclePathPoint[];
+  baselineRecordedAtMs: number | null;
+};
+
+type VehiclePathLoad = {
+  vehicleId: number;
+  tripDirection: Exclude<CommuterVehicle['trip_direction'], null>;
+  baselineRecordedAtMs: number | null;
+  bufferedPositions: PublicVehiclePathPoint[];
+};
+
+function mergeVehiclePathPositions(
+  loadedPoints: PublicVehiclePathPoint[],
+  bufferedPositions: PublicVehiclePathPoint[],
+  baselineRecordedAtMs: number | null,
+): PublicVehiclePathPoint[] {
+  if (!bufferedPositions.length) return loadedPoints;
+
+  const loadedBaseline = loadedPoints.length
+    ? Date.parse(loadedPoints[loadedPoints.length - 1].recorded_at)
+    : baselineRecordedAtMs;
+  const bufferedByTimestamp = new Map<number, PublicVehiclePathPoint>();
+  for (const point of bufferedPositions) {
+    const timestamp = Date.parse(point.recorded_at);
+    if (!Number.isFinite(timestamp) || (loadedBaseline !== null && timestamp <= loadedBaseline)) continue;
+    if (!bufferedByTimestamp.has(timestamp)) bufferedByTimestamp.set(timestamp, point);
+  }
+
+  return [
+    ...loadedPoints,
+    ...[...bufferedByTimestamp.entries()]
+      .sort(([firstTimestamp], [secondTimestamp]) => firstTimestamp - secondTimestamp)
+      .map(([, point]) => point),
+  ];
+}
 
 function isInsideTerminal(position: CommuterPosition, geofence: TerminalGeofence) {
   return position.latitude >= geofence.min_latitude
@@ -142,6 +181,9 @@ export default function LiveMapScreen() {
   const [delayNotices, setDelayNotices] = useState<CommuterDelayNotice[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState<number | null>(null);
   const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
+  const [selectedVehiclePath, setSelectedVehiclePath] = useState<SelectedVehiclePath | null>(null);
+  const [pathTapReloadKey, setPathTapReloadKey] = useState(0);
+  const [pathForegroundReloadKey, setPathForegroundReloadKey] = useState(0);
   const [routePickerOpen, setRoutePickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [routesLoaded, setRoutesLoaded] = useState(false);
@@ -167,11 +209,106 @@ export default function LiveMapScreen() {
     requestedAt: number;
   } | null>(null);
   const vehicleGeocodeRequestId = useRef(0);
+  const selectedVehicleIdRef = useRef<number | null>(selectedVehicleId);
+  const selectedVehiclePathRef = useRef<SelectedVehiclePath | null>(null);
+  const vehiclePathLoadRef = useRef<VehiclePathLoad | null>(null);
+  const vehiclePathRequestIdRef = useRef(0);
+  const liveVehiclesByIdRef = useRef(new Map<number, CommuterVehicle>());
+  const appStateRef = useRef(AppState.currentState);
+  selectedVehicleIdRef.current = selectedVehicleId;
   const promptDismissedRef = useRef(false);
   const exitHeartbeatSentRef = useRef(false);
   const mapLoading = loading || !routesLoaded || !mapReady;
 
   const handleMapLoaded = useCallback(() => setMapReady(true), []);
+
+  const publishSelectedVehiclePath = useCallback((path: SelectedVehiclePath | null) => {
+    selectedVehiclePathRef.current = path;
+    setSelectedVehiclePath(path);
+  }, []);
+
+  const loadSelectedVehiclePath = useCallback(async (
+    vehicleId: number,
+    tripDirection: Exclude<CommuterVehicle['trip_direction'], null>,
+    initialLivePosition: PublicVehiclePathPoint,
+  ) => {
+    const requestId = ++vehiclePathRequestIdRef.current;
+    const initialTimestamp = Date.parse(initialLivePosition.recorded_at);
+    const baselineRecordedAtMs = Number.isFinite(initialTimestamp) ? initialTimestamp : null;
+    const currentPath = selectedVehiclePathRef.current;
+    if (!currentPath || currentPath.vehicleId !== vehicleId || currentPath.tripDirection !== tripDirection) {
+      publishSelectedVehiclePath(null);
+    }
+    const pendingLoad: VehiclePathLoad = {
+      vehicleId,
+      tripDirection,
+      baselineRecordedAtMs,
+      bufferedPositions: [],
+    };
+    vehiclePathLoadRef.current = pendingLoad;
+
+    try {
+      const response = await getPublicVehiclePath(vehicleId);
+      const liveVehicle = liveVehiclesByIdRef.current.get(vehicleId);
+      if (
+        requestId !== vehiclePathRequestIdRef.current
+        || selectedVehicleIdRef.current !== vehicleId
+        || !liveVehicle
+        || liveVehicle.trip_direction !== tripDirection
+      ) return;
+
+      const points = mergeVehiclePathPositions(
+        response.points,
+        pendingLoad.bufferedPositions,
+        baselineRecordedAtMs,
+      );
+      const lastPointTimestamp = points.length ? Date.parse(points[points.length - 1].recorded_at) : baselineRecordedAtMs;
+      publishSelectedVehiclePath({
+        vehicleId,
+        tripDirection,
+        points,
+        baselineRecordedAtMs: lastPointTimestamp !== null && Number.isFinite(lastPointTimestamp)
+          ? lastPointTimestamp
+          : null,
+      });
+    } catch {
+      if (requestId === vehiclePathRequestIdRef.current && selectedVehicleIdRef.current === vehicleId) {
+        publishSelectedVehiclePath(null);
+      }
+    } finally {
+      if (requestId === vehiclePathRequestIdRef.current) vehiclePathLoadRef.current = null;
+    }
+  }, [publishSelectedVehiclePath]);
+
+  const recordSelectedVehiclePosition = useCallback((vehicle: CommuterVehicle) => {
+    if (vehicle.vehicle_id !== selectedVehicleIdRef.current || vehicle.trip_direction === null) return;
+    const point: PublicVehiclePathPoint = {
+      latitude: vehicle.latitude,
+      longitude: vehicle.longitude,
+      recorded_at: vehicle.recorded_at,
+    };
+    const pendingLoad = vehiclePathLoadRef.current;
+    if (pendingLoad?.vehicleId === vehicle.vehicle_id && pendingLoad.tripDirection === vehicle.trip_direction) {
+      pendingLoad.bufferedPositions.push(point);
+      return;
+    }
+
+    const currentPath = selectedVehiclePathRef.current;
+    if (!currentPath || currentPath.vehicleId !== vehicle.vehicle_id || currentPath.tripDirection !== vehicle.trip_direction) return;
+    const points = mergeVehiclePathPositions(
+      currentPath.points,
+      [point],
+      currentPath.baselineRecordedAtMs,
+    );
+    if (points.length !== currentPath.points.length) {
+      const lastPointTimestamp = Date.parse(points[points.length - 1].recorded_at);
+      publishSelectedVehiclePath({
+        ...currentPath,
+        points,
+        baselineRecordedAtMs: Number.isFinite(lastPointTimestamp) ? lastPointTimestamp : currentPath.baselineRecordedAtMs,
+      });
+    }
+  }, [publishSelectedVehiclePath]);
 
   useEffect(() => {
     const backSubscription = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -205,6 +342,18 @@ export default function LiveMapScreen() {
         }
       }
       const latestVehicles = [...newestByVehicle.values()];
+      liveVehiclesByIdRef.current = new Map(latestVehicles.map((vehicle) => [vehicle.vehicle_id, vehicle]));
+      const currentSelectedVehicleId = selectedVehicleIdRef.current;
+      if (currentSelectedVehicleId !== null) {
+        const selectedLiveVehicle = liveVehiclesByIdRef.current.get(currentSelectedVehicleId);
+        if (!selectedLiveVehicle) {
+          vehiclePathRequestIdRef.current += 1;
+          vehiclePathLoadRef.current = null;
+          publishSelectedVehiclePath(null);
+        } else {
+          recordSelectedVehiclePosition(selectedLiveVehicle);
+        }
+      }
       const now = Date.now();
       const commuterPosition = commuterPositionRef.current;
       const nextApproachingIds = new Set<number>();
@@ -238,7 +387,7 @@ export default function LiveMapScreen() {
     } finally {
       if (showLoading) setLoading(false);
     }
-  }, []);
+  }, [publishSelectedVehiclePath, recordSelectedVehiclePosition]);
 
   const loadAvailability = useCallback(async () => {
     try {
@@ -273,6 +422,19 @@ export default function LiveMapScreen() {
     const noticeRefresh = setInterval(() => void loadDelayNotices(), 10_000);
     return () => { clearInterval(refresh); clearInterval(noticeRefresh); };
   }, [loadAvailability, loadDelayNotices, loadRoutes, loadVehicles]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const previousState = appStateRef.current;
+      appStateRef.current = nextState;
+      const returnedFromBackground = (previousState === 'background' || previousState === 'inactive')
+        && nextState === 'active';
+      if (returnedFromBackground && selectedVehicleIdRef.current !== null) {
+        setPathForegroundReloadKey((key) => key + 1);
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     let isActive = true;
@@ -382,9 +544,49 @@ export default function LiveMapScreen() {
 
   const selectedRoute = routes.find((route) => route.route_id === selectedRouteId) ?? null;
   const selectedVehicle = vehicles.find((vehicle) => vehicle.vehicle_id === selectedVehicleId) ?? null;
+  const selectedVehicleIsLive = selectedVehicle !== null;
+  const selectedVehicleTripDirection = selectedVehicle?.trip_direction ?? null;
+  const pathForMap = useMemo(() => (
+    selectedVehicle
+      && selectedVehiclePath?.vehicleId === selectedVehicle.vehicle_id
+      && selectedVehiclePath.tripDirection === selectedVehicle.trip_direction
+      ? selectedVehiclePath
+      : null
+  ), [selectedVehicle?.trip_direction, selectedVehicle?.vehicle_id, selectedVehiclePath]);
   const currentVehicleDriverProfile = selectedVehicleDriverProfile?.vehicleId === selectedVehicleId
     ? selectedVehicleDriverProfile
     : null;
+  useEffect(() => {
+    const vehicleId = selectedVehicleId;
+    if (vehicleId === null) {
+      vehiclePathRequestIdRef.current += 1;
+      vehiclePathLoadRef.current = null;
+      publishSelectedVehiclePath(null);
+      return;
+    }
+
+    const liveVehicle = liveVehiclesByIdRef.current.get(vehicleId);
+    if (!selectedVehicleIsLive || !liveVehicle || liveVehicle.trip_direction === null) {
+      vehiclePathRequestIdRef.current += 1;
+      vehiclePathLoadRef.current = null;
+      publishSelectedVehiclePath(null);
+      return;
+    }
+
+    void loadSelectedVehiclePath(
+      vehicleId,
+      liveVehicle.trip_direction,
+      { latitude: liveVehicle.latitude, longitude: liveVehicle.longitude, recorded_at: liveVehicle.recorded_at },
+    );
+  }, [
+    selectedVehicleId,
+    selectedVehicleIsLive,
+    selectedVehicleTripDirection,
+    pathTapReloadKey,
+    pathForegroundReloadKey,
+    loadSelectedVehiclePath,
+    publishSelectedVehiclePath,
+  ]);
   useEffect(() => {
     if (selectedVehicleId === null) {
       setSelectedVehicleDriverProfile(null);
@@ -536,6 +738,7 @@ export default function LiveMapScreen() {
     const vehicle = vehicles.find((item) => item.vehicle_id === vehicleId);
     if (!vehicle) return;
     setSelectedVehicleId(vehicleId);
+    setPathTapReloadKey((key) => key + 1);
     if (vehicle.route_id != null) setSelectedRouteId(vehicle.route_id);
   };
 
@@ -571,6 +774,7 @@ export default function LiveMapScreen() {
         vehicles={vehicles}
         selectedRouteId={selectedRouteId}
         selectedVehicleId={selectedVehicleId}
+        selectedVehiclePath={pathForMap}
         approachingVehicleIds={approachingVehicleIds}
         commuterLocation={commuterMapLocation}
         onSelectRoute={(routeId) => { setSelectedRouteId(routeId); setSelectedVehicleId(null); }}
